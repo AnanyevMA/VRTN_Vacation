@@ -211,6 +211,42 @@ def test_llm_service_all_503_triggers_seasonal_fallback_or_unavailable_flag():
         assert res_unknown["error"] and "503" in res_unknown["error"]
 
 
+def test_llm_service_deterministically_adjusts_ai_september_slot_for_summer_limit():
+    """If Gemini proposes 14d in Jul + 8d in Sep (22d > 21d limit), deterministic normalizer shifts Sep slot to Sep 24 - Oct 1."""
+    from datetime import date as dt_date
+    service = GeminiFlashService(api_key="AIzaSyDummyKeyForTest12345", model="gemini-flash-lite-latest")
+    resp_200 = MagicMock()
+    resp_200.status_code = 200
+    resp_200.json.return_value = {
+        "candidates": [{
+            "content": {
+                "parts": [{
+                    "text": (
+                        '{"slots":['
+                        '{"start":"2026-01-12","end":"2026-01-25"},'
+                        '{"start":"2026-07-06","end":"2026-07-19"},'
+                        '{"start":"2026-09-14","end":"2026-09-21"}'
+                        '],"comment":"мороз, жара, картошка"}'
+                    )
+                }]
+            }
+        }]
+    }
+
+    with patch.object(service._client, "post", return_value=resp_200):
+        res = service.extract_dates_detailed(
+            "хочу 14 дней в мороз, 14 дней в жару и оставшиеся дни в период копки картошки",
+            default_year=2026,
+            remaining_days=36,
+            limits_config={"max_single_slot_days": 21, "max_summer_days": 21, "summer_start_month": 6, "summer_end_month": 9},
+        )
+        assert res["source"] == "gemini"
+        assert len(res["slots"]) == 3
+        assert sum(s["days"] for s in res["slots"]) == 36
+        assert res["slots"][2]["start"] == dt_date(2026, 9, 24)
+        assert res["slots"][2]["end"] == dt_date(2026, 10, 1)
+
+
 # --- 3. Security Response Headers Middleware & CORS ---
 
 def test_security_response_headers_middleware():

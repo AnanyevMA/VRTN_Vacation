@@ -1,8 +1,9 @@
+import calendar
 import os
 import json
 import logging
 import time
-from datetime import date
+from datetime import date, timedelta
 from typing import List, Dict, Any, Optional, Tuple
 import httpx
 
@@ -12,6 +13,7 @@ from backend.solver.nlp_date_parser import (
     parse_russian_vacation_text,
     parse_seasonal_fallback_text,
     calculate_slot_days,
+    _count_summer_window_days,
 )
 
 logger = logging.getLogger("llm_service")
@@ -161,8 +163,9 @@ class GeminiFlashService:
                 region=region,
             )
             if slots:
+                adjusted_slots = self._adjust_ai_slots_for_summer_limit(slots, limits_config)
                 return {
-                    "slots": slots,
+                    "slots": adjusted_slots,
                     "comment": comment,
                     "source": "gemini",
                     "llm_unavailable": False,
@@ -215,6 +218,61 @@ class GeminiFlashService:
     @staticmethod
     def sanitize_prompt_pii(text: str) -> str:
         return sanitize_prompt_pii(text)
+
+    @staticmethod
+    def _adjust_ai_slots_for_summer_limit(
+        slots: List[Dict[str, Any]],
+        limits_config: Optional[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """
+        Deterministically adjusts AI-proposed boundary slots (e.g. September slot pushing Jun-Sep
+        total from 21 to 22 days) so lightweight LLM arithmetic errors do not break workshop rules.
+        Never runs on explicit user-typed dates.
+        """
+        if not slots or not isinstance(limits_config, dict) or not limits_config:
+            return slots
+
+        max_summer = int(limits_config.get("max_summer_days", 21) or 21)
+        s_start = int(limits_config.get("summer_start_month", 6) or 6)
+        s_end = int(limits_config.get("summer_end_month", 9) or 9)
+
+        ordered = sorted([dict(s) for s in slots], key=lambda x: x["start"])
+        total_summer = sum(_count_summer_window_days(s["start"], s["end"], s_start, s_end) for s in ordered)
+        if total_summer <= max_summer:
+            return ordered
+
+        # Shift latest slot ending inside summer_end_month (e.g. September) across the end-of-September boundary
+        for idx in range(len(ordered) - 1, -1, -1):
+            if total_summer <= max_summer:
+                break
+            slot = ordered[idx]
+            st, en = slot["start"], slot["end"]
+            slot_summer = _count_summer_window_days(st, en, s_start, s_end)
+            if slot_summer <= 0 or st.month != s_end:
+                continue
+
+            dur = calculate_slot_days(st, en)
+            other_summer = total_summer - slot_summer
+            summer_budget = max(0, max_summer - other_summer)
+            last_summer_day = date(st.year, s_end, calendar.monthrange(st.year, s_end)[1])
+            if summer_budget > 0:
+                new_st = last_summer_day - timedelta(days=summer_budget - 1)
+            else:
+                new_st = last_summer_day + timedelta(days=1)
+            new_en = new_st + timedelta(days=dur - 1)
+
+            # Only apply if it stays within the same calendar year and does not overlap other slots
+            if new_en.year == st.year and not any(
+                i != idx and max(new_st, o["start"]) <= min(new_en, o["end"])
+                for i, o in enumerate(ordered)
+            ):
+                slot["start"] = new_st
+                slot["end"] = new_en
+                slot["days"] = dur
+                total_summer = sum(_count_summer_window_days(s["start"], s["end"], s_start, s_end) for s in ordered)
+
+        ordered.sort(key=lambda x: x["start"])
+        return ordered
 
     def _build_prompt(
         self,
