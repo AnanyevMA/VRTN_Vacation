@@ -18,21 +18,21 @@
 * `L525–L654` — `max_messenger_webhook` (часть 2): **Anti-Spoofing проверка контакта** (`contact_user_id == payload.user_id`), привязка `Employee` / `BotAdmin` только при верифицированном контакте и выдача персональной кнопки `🌐 Открыть мой график отпусков`.
 * `L655–L792` — `max_messenger_webhook` (часть 3): команда `/admin`, запрос контакта у неавторизованных пользователей, проверка `bot_access`, вызов `agent.process_message` в `run_in_threadpool`, формирование кнопок (152-ФЗ, альтернативы, подтверждение, прямая ссылка на Mini App).
 
-### [backend/agents/intake_agent.py](file:///d:/PyCharm_Projects/Отпуск/backend/agents/intake_agent.py) (594 строки)
+### [backend/agents/intake_agent.py](file:///d:/PyCharm_Projects/Отпуск/backend/agents/intake_agent.py) (662 строки)
 * `L29–L42` — `_get_or_create_draft`: управление накопительным черновиком `EmployeeDraft`.
 * `L43–L155` — `verify_employee_by_phone` и `_extract_first_name`: авторизация по номеру телефона, проверка `bot_access` (`APPROVED`, `PENDING`, `BLOCKED`), привязка `max_user_id`.
 * `L156–L240` — `process_message` (часть 1): запись сообщения пользователя и **диалог согласия 152-ФЗ** (`consent_152fz`, кнопки `✅ Согласна` / `❌ Отказаться`).
-* `L241–L358` — `process_message` (часть 2): сброс черновика (`check_reset_intent`), подтверждение заявки (`AWAITING_CONFIRMATION` -> `commit_approved_slots`), выбор альтернативы (`1`, `2`, `3`), приветствие `/start` / `график` / `меню`.
-* `L359–L491` — `process_message` (часть 3): учет уже утвержденных (`APPROVED`) слотов сотрудника за целевой год, гибридный парсинг дат (`llm_service.extract_dates_with_context`), дедупликация, проверка самопересечений слотов, накопление и проверка перебора лимита.
-* `L492–L594` — `process_message` (часть 4): вызов CSP-солвера при наборе ровно 36 дней, формирование превью (`VALID`), ошибок ТК РФ (`INVALID_TK`) или Топ-3 альтернатив (`CONFLICT`), метод `_reply`.
+* `L241–L382` — `process_message` (часть 2): сброс черновика (`check_reset_intent`), подтверждение заявки (`AWAITING_CONFIRMATION` -> `commit_approved_slots`), выбор альтернативы (`1`, `2`, `3`), приветствие `/start` / `график` / `меню`.
+* `L383–L525` — `process_message` (часть 3): учет уже утвержденных (`APPROVED`) слотов сотрудника за целевой год, загрузка `vacation_limits`, гибридный парсинг дат (`llm_service.extract_dates_detailed`), обработка `LLM_UNAVAILABLE`, дедупликация, проверка самопересечений слотов, накопление и проверка перебора лимита.
+* `L526–L662` — `process_message` (часть 4): вызов CSP-солвера при наборе нормы дней, формирование превью (`VALID`), раздельных ошибок ТК РФ / правил мастерской (`INVALID_TK`) или Топ-3 альтернатив (`CONFLICT`), метод `_reply`.
 
-### [backend/solver/optimizer.py](file:///d:/PyCharm_Projects/Отпуск/backend/solver/optimizer.py) (533 строки)
+### [backend/solver/optimizer.py](file:///d:/PyCharm_Projects/Отпуск/backend/solver/optimizer.py) (677 строк)
 * `L10–L32` — `VacationOptimizer.__init__` и `_load_rules()`: предзагрузка правил, квот ролей, квот смен, активных сотрудников и слотов в память (защита от N+1 запросов).
-* `L33–L160` — `validate_and_check_slots`: проверка ТК РФ ($\ge 14$ дн.), нормы дней (36 дн.), блэкаутов, квот ролей, квот смен, групп непересечения и персональных пар (`personal_incompatible_pairs`).
-* `L162–L355` — Методы проверок: `_check_blackout_intersection`, `_get_role_quota`, `_check_role_quota_violation`, `_get_shift_quota`, `_check_shift_quota_violation`, `_get_incompatible_groups`, `_check_incompatible_groups_violation`, `_get_personal_pairs`, `_check_personal_pairs_violation`.
-* `L357–L394` — `_get_first_conflict_reason`, `is_slot_valid`, `_find_candidate_slot`.
-* `L396–L478` — `_generate_top3_alternatives`: 3 детерминированные стратегии подбора свободных дат.
-* `L480–L533` — `batch_optimize_all_pending`: пакетное согласование заявок с приоритетом по стажу (`seniority_years`).
+* `L33–L190` — `validate_and_check_slots`: разделённая проверка ТК РФ ($\ge 14$ дн., норма дней) и правил мастерской (`vacation_limits`: `has_tk_violation` / `has_workshop_violation`), блэкаутов, квот ролей, квот смен, групп непересечения и персональных пар (`personal_incompatible_pairs`).
+* `L191–L450` — Методы проверок: `_get_vacation_limits_config`, `_count_summer_days_for_slots`, `_check_blackout_intersection`, `_get_role_quota`, `_check_role_quota_violation`, `_get_shift_quota`, `_check_shift_quota_violation`, `_get_incompatible_groups`, `_check_incompatible_groups_violation`, `_get_personal_pairs`, `_check_personal_pairs_violation`.
+* `L451–L535` — `_get_first_conflict_reason`, `is_slot_valid`, `_find_candidate_slot`.
+* `L536–L620` — `_generate_top3_alternatives`: 3 детерминированные стратегии подбора свободных дат.
+* `L621–L677` — `batch_optimize_all_pending`: пакетное согласование заявок с приоритетом по стажу (`seniority_years`).
 
 ### [frontend/app.js](file:///d:/PyCharm_Projects/Отпуск/frontend/app.js) (604 строки)
 * `L11–L62` — Реактивные состояния данных, фильтров, чата, правил (`incompatibleGroups`, `incompatiblePairs`) и модальных окон.

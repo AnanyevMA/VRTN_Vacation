@@ -117,6 +117,100 @@ def test_llm_service_uses_header_auth_and_sanitizes_pii():
         assert "seamstress@khakassia.ru" not in prompt_text
 
 
+def test_llm_service_failover_on_503_preserves_primary_model():
+    """On transient HTTP 503, service fails over to next model without mutating self.model permanently."""
+    service = GeminiFlashService(api_key="AIzaSyDummyKeyForTest12345", model="gemini-flash-lite-latest")
+    service._backoff_sec = 0.0
+
+    resp_503 = MagicMock()
+    resp_503.status_code = 503
+
+    resp_200 = MagicMock()
+    resp_200.status_code = 200
+    resp_200.json.return_value = {
+        "candidates": [{
+            "content": {
+                "parts": [{
+                    "text": '{"slots":[{"start":"2026-01-12","end":"2026-01-25"}],"comment":"мороз"}'
+                }]
+            }
+        }]
+    }
+
+    with patch.object(service._client, "post", side_effect=[resp_503, resp_200]) as mock_post:
+        res = service.extract_dates_detailed(
+            "хочу 14 дней в мороз",
+            default_year=2026,
+            remaining_days=36,
+            limits_config={"max_single_slot_days": 21, "max_summer_days": 21, "summer_start_month": 6, "summer_end_month": 9},
+        )
+        assert res["source"] == "gemini"
+        assert res["llm_unavailable"] is False
+        assert len(res["slots"]) == 1
+        assert mock_post.call_count == 2
+        # Primary model must NOT be overwritten on transient 503
+        assert service.model == "gemini-flash-lite-latest"
+        # Prompt must include workshop limits
+        sent_prompt = mock_post.call_args_list[0].kwargs["json"]["contents"][0]["parts"][0]["text"]
+        assert "21" in sent_prompt
+        assert "Правила мастерской" in sent_prompt
+
+
+def test_llm_service_404_persists_fallback_model():
+    """On HTTP 404 (deprecated model), service updates self.model to the working fallback."""
+    service = GeminiFlashService(api_key="AIzaSyDummyKeyForTest12345", model="gemini-old-removed")
+    service._backoff_sec = 0.0
+
+    resp_404 = MagicMock()
+    resp_404.status_code = 404
+
+    resp_200 = MagicMock()
+    resp_200.status_code = 200
+    resp_200.json.return_value = {
+        "candidates": [{
+            "content": {
+                "parts": [{
+                    "text": '{"slots":[{"start":"2026-09-01","end":"2026-09-14"}],"comment":"сентябрь"}'
+                }]
+            }
+        }]
+    }
+
+    with patch.object(service._client, "post", side_effect=[resp_404, resp_200]):
+        res = service.extract_dates_detailed("в бархатный сезон", default_year=2026, remaining_days=36)
+        assert res["source"] == "gemini"
+        assert service.model == "gemini-flash-lite-latest"
+
+
+def test_llm_service_all_503_triggers_seasonal_fallback_or_unavailable_flag():
+    """When all Gemini models return 503, seasonal requests use local fallback; unknown phrases report llm_unavailable."""
+    service = GeminiFlashService(api_key="AIzaSyDummyKeyForTest12345", model="gemini-flash-lite-latest")
+    service._backoff_sec = 0.0
+
+    resp_503 = MagicMock()
+    resp_503.status_code = 503
+
+    with patch.object(service._client, "post", return_value=resp_503):
+        res_seasonal = service.extract_dates_detailed(
+            "хочу 14 дней в мороз, 14 дней в жару и оставшиеся дни в период копки картошки",
+            default_year=2026,
+            remaining_days=36,
+            limits_config={"max_single_slot_days": 21, "max_summer_days": 21, "summer_start_month": 6, "summer_end_month": 9},
+        )
+        assert res_seasonal["source"] == "seasonal_fallback"
+        assert res_seasonal["llm_unavailable"] is False
+        assert sum(s["days"] for s in res_seasonal["slots"]) == 36
+
+        res_unknown = service.extract_dates_detailed(
+            "хочу когда прилетят инопланетяне",
+            default_year=2026,
+            remaining_days=36,
+        )
+        assert res_unknown["slots"] == []
+        assert res_unknown["llm_unavailable"] is True
+        assert res_unknown["error"] and "503" in res_unknown["error"]
+
+
 # --- 3. Security Response Headers Middleware & CORS ---
 
 def test_security_response_headers_middleware():

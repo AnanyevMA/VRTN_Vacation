@@ -65,24 +65,31 @@ class VacationOptimizer:
         limits_cfg = self._get_vacation_limits_config()
 
         violations = []
+        has_tk_violation = False
+        has_workshop_violation = False
+
         if limits_cfg and limits_cfg.get("allow_flexible_total"):
             min_total = limits_cfg.get("min_total_year_days", 14)
             if total_days < min_total:
+                has_workshop_violation = True
                 violations.append(
-                    f"Суммарный отпуск за год ({total_days} дн.) не может быть менее {min_total} календарных дней (двух недель)."
+                    f"По правилам мастерской суммарный отпуск за год ({total_days} дн.) не может быть менее {min_total} календарных дней (двух недель)."
                 )
             elif total_days > expected_days:
+                has_tk_violation = True
                 violations.append(
                     f"Сумма дней отпуска ({total_days} дн.) превышает вашу годовую норму ({expected_days} дн.)."
                 )
         else:
             if total_days != expected_days:
+                has_tk_violation = True
                 violations.append(
                     f"Сумма дней отпуска ({total_days} дн.) не соответствует вашей норме ({expected_days} дн. "
                     f"для региона {employee.region})."
                 )
 
         if not has_primary_14:
+            has_tk_violation = True
             violations.append(
                 "По ТК РФ (ст. 125) хотя бы одна неделимая часть отпуска должна составлять не менее 14 календарных дней."
             )
@@ -92,8 +99,9 @@ class VacationOptimizer:
             for s in requested_slots:
                 dur = calculate_slot_days(s["start"], s["end"])
                 if dur > max_single:
+                    has_workshop_violation = True
                     violations.append(
-                        f"Период {s['start'].strftime('%d.%m.%Y')} – {s['end'].strftime('%d.%m.%Y')} ({dur} дн.) превышает лимит: не более {max_single} дня подряд в один отпуск."
+                        f"По правилам мастерской период {s['start'].strftime('%d.%m.%Y')} – {s['end'].strftime('%d.%m.%Y')} ({dur} дн.) превышает лимит: не более {max_single} дня подряд в один отпуск."
                     )
 
             max_summer = limits_cfg.get("max_summer_days", 21)
@@ -103,14 +111,24 @@ class VacationOptimizer:
                 limits_cfg.get("summer_end_month", 9),
             )
             if summer_days > max_summer:
+                has_workshop_violation = True
                 violations.append(
-                    f"С июня по сентябрь можно взять не более {max_summer} дня отпуска (трёх недель). Сейчас выбрано {summer_days} дн."
+                    f"По правилам мастерской с июня по сентябрь можно взять не более {max_summer} дня отпуска (трёх недель). Сейчас выбрано {summer_days} дн."
                 )
 
         if violations:
+            if has_workshop_violation and not has_tk_violation:
+                invalid_msg = "Заявка не соответствует правилам мастерской по длительности и сезонности отпуска."
+            elif has_tk_violation and has_workshop_violation:
+                invalid_msg = "Заявка не соответствует требованиям ТК РФ и правилам мастерской."
+            else:
+                invalid_msg = "Заявка не соответствует требованиям ТК РФ."
+
             return {
                 "status": "INVALID_TK",
-                "message": "Заявка не соответствует требованиям ТК РФ или лимитам длительности отпуска.",
+                "message": invalid_msg,
+                "has_tk_violation": has_tk_violation,
+                "has_workshop_violation": has_workshop_violation,
                 "total_requested_days": total_days,
                 "has_primary_block_14": has_primary_14,
                 "violations": violations,

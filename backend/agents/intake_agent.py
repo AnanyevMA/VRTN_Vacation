@@ -408,18 +408,48 @@ class IntakeAgent:
         already_drafted_days = sum(s.get("days", 0) for s in current_slots)
         rem_before = max(0, effective_expected_days - already_drafted_days)
 
-        parsed_slots, llm_comment = llm_service.extract_dates_with_context(
+        limits_rule = (
+            self.db.query(ScheduleRule)
+            .filter(ScheduleRule.rule_key == "vacation_limits", ScheduleRule.is_active == True)
+            .first()
+        )
+        limits_cfg = limits_rule.parameters if (limits_rule and isinstance(limits_rule.parameters, dict)) else None
+
+        parse_result = llm_service.extract_dates_detailed(
             message_text,
             default_year=detected_year,
             remaining_days=rem_before if rem_before > 0 else (effective_expected_days or expected_days),
+            limits_config=limits_cfg,
+            region=employee.region or "Республика Хакасия",
         )
+        parsed_slots = parse_result["slots"]
+        llm_comment = parse_result["comment"]
 
         if not parsed_slots:
+            if parse_result.get("llm_unavailable"):
+                response_text = (
+                    f"{first_name}, ИИ-помощник для подбора дат по свободному описанию сейчас временно перегружен. ⏳\n\n"
+                    f"Попробуйте повторить этот же запрос через минуту или укажите даты точнее, например:\n"
+                    f"• *«с 1 по 14 июля 2026»*\n"
+                    f"• *«в июле на 14 дней»*\n"
+                    f"• *«с 10 июня на 14 дней»*\n\n"
+                    f"Или напишите *«Сброс»*, чтобы очистить черновик."
+                )
+                return self._reply(
+                    employee.id,
+                    response_text,
+                    {
+                        "action": "LLM_UNAVAILABLE",
+                        "error": parse_result.get("error"),
+                        "draft_slots": current_slots,
+                    },
+                )
+
             response_text = (
                 f"{first_name}, не удалось распознать даты отпуска. 🤔\n\n"
                 f"Пришлите период в удобном формате, например:\n"
                 f"• *«с 1 по 14 июля 2026»*\n"
-                f"• *«с 10 июня на 14 дней»*\n"
+                f"• *«в июле на 14 дней»*\n"
                 f"• *«в бархатный сезон»*\n\n"
                 f"Или напишите *«Сброс»*, чтобы очистить черновик."
             )
@@ -549,9 +579,22 @@ class IntakeAgent:
 
         elif status == "INVALID_TK":
             violations_text = "\n".join([f"⚠️ {v}" for v in opt_result.get("violations", [])])
+            has_tk = bool(opt_result.get("has_tk_violation"))
+            has_workshop = bool(opt_result.get("has_workshop_violation"))
+            if has_workshop and not has_tk:
+                header = f"{first_name}, не соблюдены правила мастерской:"
+            elif has_tk and has_workshop:
+                header = f"{first_name}, не соблюдены требования ТК РФ и правила мастерской:"
+            else:
+                header = f"{first_name}, не соблюдены требования ТК РФ:"
+
+            requested_str = ", ".join(
+                [f"{date.fromisoformat(s['start']).strftime('%d.%m')} – {date.fromisoformat(s['end']).strftime('%d.%m')} ({s['days']} дн.)" for s in current_slots]
+            )
             response_text = (
-                f"{first_name}, не соблюдены требования ТК РФ:\n\n"
+                f"{comment_prefix}{header}\n\n"
                 f"{violations_text}\n\n"
+                f"Выбранные периоды: {requested_str}\n"
                 f"Напишите *«Сброс»* или отправьте другие даты."
             )
             return self._reply(employee.id, response_text, {"action": "INVALID_TK", "violations": opt_result.get("violations"), "draft_slots": current_slots})
@@ -576,7 +619,7 @@ class IntakeAgent:
             if alt_blocks:
                 options_text = "\n\n".join(alt_blocks)
                 response_text = (
-                    f"{first_name}, выбранные даты (**{requested_str}**) недоступны:\n"
+                    f"{comment_prefix}{first_name}, выбранные даты (**{requested_str}**) недоступны:\n"
                     f"{reasons_str}\n\n"
                     f"Свободные варианты без пересечений:\n\n"
                     f"{options_text}\n\n"
@@ -584,7 +627,7 @@ class IntakeAgent:
                 )
             else:
                 response_text = (
-                    f"{first_name}, выбранные даты (**{requested_str}**) недоступны:\n"
+                    f"{comment_prefix}{first_name}, выбранные даты (**{requested_str}**) недоступны:\n"
                     f"{reasons_str}\n\n"
                     f"Пожалуйста, пришлите другие даты или напишите *«Сброс»*."
                 )

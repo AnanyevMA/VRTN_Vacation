@@ -67,8 +67,8 @@
    * **Санитизация PII и формул:** перед отправкой текста в Gemini API `sanitize_prompt_pii()` удаляет телефоны и email; при выгрузке CSV/Excel `sanitize_formula_injection()` экранирует ячейки, начинающиеся с `=`, `+`, `-`, `@` (защита от CWE-1236); `FALLBACK_WORKERS` содержит только обезличенные демо-записи формата `<Роль> (<Имя> <И.>)`.
 6. **Разделение NLP/LLM и CSP-Солвера:**
    * **КАТЕГОРИЧЕСКИЙ ЗАПРЕТ:** LLM никогда не считает дни, пересечения или квоты в уме.
-   * **Парсер и LLM** (`nlp_date_parser.py` -> фоллбэк `llm_service.py` на `gemini-flash-lite-latest` с резервом `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite`): только извлекают интервалы дат `(start, end)` из текста (до 500 символов) или сезонных пожеланий.
-   * **CSP-Солвер** (`backend/solver/optimizer.py`): предзагружает справочники в память (`_load_rules`), математически проверяет ТК РФ, баланс дней, квоты, блэкауты и генерирует Топ-3 альтернативы.
+   * **Парсер и LLM** (`nlp_date_parser.py` -> фоллбэк `llm_service.py` на `gemini-flash-lite-latest` с отказоустойчивым переключением на `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` / `gemini-flash-latest` при `404`/`429`/`503`/`5xx`/таймауте в пределах 14-сек. бюджета + локальный сезонный фоллбэк `parse_seasonal_fallback_text` при недоступности ИИ): только извлекают интервалы дат `(start, end)` из текста (до 500 символов) или сезонных пожеланий (с передачей в промпт активных правил мастерской `vacation_limits` и региона).
+   * **CSP-Солвер** (`backend/solver/optimizer.py`): предзагружает справочники в память (`_load_rules`), математически проверяет ТК РФ, правила мастерской (`vacation_limits`), баланс дней, квоты, блэкауты и генерирует Топ-3 альтернативы.
 
 ---
 
@@ -83,12 +83,12 @@
   * `schemas.py` (362 стр.) — Pydantic v2 схемы с граничными валидаторами (`Field`, `field_validator`), включая `IncompatibleGroup` и `IncompatiblePair`.
   * `seed_data.py` (315 стр.) — `ensure_minimal_rules_if_empty()` (для продакшена), `ensure_default_rules()` и `seed_database()` (для локального демо).
   * `google_sheets_importer.py` (315 стр.) — Импорт из Google Sheets (`GOOGLE_SPREADSHEET_ID`) и обезличенный `FALLBACK_WORKERS`.
-  * `solver/optimizer.py` (533 стр.) — `VacationOptimizer`: in-memory предзагрузка, проверка ТК РФ, блэкаутов, квот ролей/смен, групп и персональных пар непересечения (`_check_personal_pairs_violation`), Топ-3 альтернативы, пакетное согласование.
-  * `solver/nlp_date_parser.py` (196 стр.) — Детерминированный парсер русских дат, месяцев, длительностей и интентов.
-  * `agents/intake_agent.py` (594 стр.) — `IntakeAgent`: диалог 152-ФЗ, верификация телефона, накопительный черновик `EmployeeDraft` с учетом уже утвержденных (`APPROVED`) слотов года, защита от самопересечений.
+  * `solver/optimizer.py` (677 стр.) — `VacationOptimizer`: in-memory предзагрузка, разделённая проверка ТК РФ и правил мастерской (`vacation_limits`), блэкаутов, квот ролей/смен, групп и персональных пар непересечения (`_check_personal_pairs_violation`), Топ-3 альтернативы, пакетное согласование.
+  * `solver/nlp_date_parser.py` (508 стр.) — Детерминированный парсер русских дат, фраз «месяц + длительность», интентов и локальный сезонный фоллбэк `parse_seasonal_fallback_text`.
+  * `agents/intake_agent.py` (662 стр.) — `IntakeAgent`: диалог 152-ФЗ, верификация телефона, накопительный черновик `EmployeeDraft` с учетом уже утвержденных (`APPROVED`) слотов года, защита от самопересечений, передача `vacation_limits` в LLM, честная обработка `LLM_UNAVAILABLE` и разделение формулировок ТК РФ / правил мастерской.
   * `agents/solver_agent.py` (72 стр.) — `SolverAgent`: обертка над `VacationOptimizer` и запись слотов `commit_approved_slots`.
   * `agents/manager_agent.py` (171 стр.) — `ManagerAgent`: управление правилами, штатом и сводной статистикой `get_dashboard_summary`.
-  * `services/llm_service.py` (182 стр.) — `GeminiFlashService` (`gemini-flash-lite-latest` + fallback), `sanitize_prompt_pii`, передача ключа в `x-goog-api-key`.
+  * `services/llm_service.py` (395 стр.) — `GeminiFlashService` (`gemini-flash-lite-latest` + multi-model failover на `404`/`429`/`503`/`5xx`/таймаут + локальный сезонный фоллбэк), `sanitize_prompt_pii`, передача ключа в `x-goog-api-key`.
   * `services/max_bot_client.py` (270 стр.) — `MaxBotClient`: отправка сообщений, inline-кнопок (`callback` и `link`) и запроса контакта в MAX.
   * `api/` — Роутеры FastAPI:
     * `auth_routes.py` (19 стр.), `employee_routes.py` (152 стр.), `department_routes.py` (95 стр.), `role_routes.py` (152 стр.), `shift_routes.py` (66 стр.), `vacation_routes.py` (122 стр.), `rule_routes.py` (273 стр.), `admin_routes.py` (72 стр.), `chat_routes.py` (792 стр.), `miniapp_routes.py` (816 стр.), `export_routes.py` (150 стр.).

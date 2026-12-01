@@ -1,4 +1,5 @@
 from datetime import date
+from unittest.mock import patch, MagicMock
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -8,6 +9,7 @@ from backend.models import Department, JobRole, WorkShift, Employee, ScheduleRul
 from backend.agents.intake_agent import IntakeAgent
 from backend.agents.solver_agent import SolverAgent
 from backend.agents.manager_agent import ManagerAgent
+from backend.services.llm_service import llm_service
 
 
 @pytest.fixture
@@ -134,4 +136,85 @@ def test_chat_self_overlap_and_conflict_reentry(agent_test_db):
     assert r_new_dates["payload"]["action"] == "AWAITING_CONFIRMATION"
     assert "01.08.2027 – 14.08.2027" in r_new_dates["text"]
     assert "01.10.2027 – 22.10.2027" in r_new_dates["text"]
+
+
+def test_intake_agent_seasonal_request_survives_gemini_503_and_respects_workshop_rules(agent_test_db):
+    """When Gemini returns HTTP 503, seasonal request uses local fallback and passes CSP solver with workshop rules."""
+    agent_test_db.add(
+        ScheduleRule(
+            rule_key="vacation_limits",
+            rule_type="HARD",
+            parameters={
+                "max_single_slot_days": 21,
+                "max_summer_days": 21,
+                "summer_start_month": 6,
+                "summer_end_month": 9,
+                "min_total_year_days": 14,
+                "allow_flexible_total": True,
+            },
+            is_active=True,
+        )
+    )
+    agent_test_db.commit()
+
+    intake_agent = IntakeAgent(agent_test_db)
+    emp2 = agent_test_db.query(Employee).filter(Employee.phone == "+79002223344").first()
+
+    resp_503 = MagicMock()
+    resp_503.status_code = 503
+
+    orig_key = llm_service.api_key
+    orig_backoff = llm_service._backoff_sec
+    try:
+        llm_service.api_key = "AIzaSyDummyKeyForTest12345"
+        llm_service._backoff_sec = 0.0
+        with patch.object(llm_service._client, "post", return_value=resp_503):
+            res = intake_agent.process_message(
+                emp2.id,
+                "хочу 14 дней в мороз, 14 дней в жару и оставшиеся дни в период копки картошки",
+            )
+            assert res["payload"]["action"] == "AWAITING_CONFIRMATION"
+            assert "Проверьте ваш итоговый график" in res["text"]
+            assert sum(s["days"] for s in res["payload"]["draft_slots"]) == 36
+
+            # Unknown phrase under Gemini 503 -> honest LLM_UNAVAILABLE instead of misleading PARSE_ERROR
+            res_unavail = intake_agent.process_message(emp2.id, "хочу когда прилетят инопланетяне")
+            assert res_unavail["payload"]["action"] == "LLM_UNAVAILABLE"
+            assert "временно перегружен" in res_unavail["text"]
+    finally:
+        llm_service.api_key = orig_key
+        llm_service._backoff_sec = orig_backoff
+
+
+def test_intake_agent_workshop_rule_violation_wording(agent_test_db):
+    """Violating vacation_limits (>21 summer days) reports workshop rules, NOT TK RF."""
+    agent_test_db.add(
+        ScheduleRule(
+            rule_key="vacation_limits",
+            rule_type="HARD",
+            parameters={
+                "max_single_slot_days": 21,
+                "max_summer_days": 21,
+                "summer_start_month": 6,
+                "summer_end_month": 9,
+                "min_total_year_days": 14,
+                "allow_flexible_total": True,
+            },
+            is_active=True,
+        )
+    )
+    agent_test_db.commit()
+
+    intake_agent = IntakeAgent(agent_test_db)
+    emp2 = agent_test_db.query(Employee).filter(Employee.phone == "+79002223344").first()
+
+    # 14 days in Jan + 14 days in Jul + 8 days in Sep = 36 days total, 22 days in Jun-Sep (>21 workshop rule!)
+    res = intake_agent.process_message(
+        emp2.id,
+        "с 12 по 25 января 2026, с 1 по 14 июля 2026 и с 1 по 8 сентября 2026",
+    )
+    assert res["payload"]["action"] == "INVALID_TK"
+    assert "не соблюдены правила мастерской" in res["text"]
+    assert "не соблюдены требования ТК РФ" not in res["text"]
+    assert "По правилам мастерской" in res["text"]
 
