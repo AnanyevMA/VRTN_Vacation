@@ -1,6 +1,29 @@
 const { createApp, ref, computed, onMounted, nextTick, watch } = Vue;
 
 const API_BASE = (window.__APP_BASE__ || '') + '/api/miniapp';
+const MIN_PLANNING_YEAR = 2027;
+
+function formatLocalIso(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function parseLocalIso(isoStr) {
+    const [y, m, d] = String(isoStr).split('-').map(Number);
+    return new Date(y, m - 1, d);
+}
+
+function addDaysIso(isoStr, deltaDays) {
+    const d = parseLocalIso(isoStr);
+    d.setDate(d.getDate() + deltaDays);
+    return formatLocalIso(d);
+}
+
+function getLocalTodayIso() {
+    return formatLocalIso(new Date());
+}
 
 function detectMaxUserId() {
     // 1. Check URL query parameters (?user_id=... or ?max_user_id=...)
@@ -64,8 +87,11 @@ function detectMaxUserId() {
 
 createApp({
     setup() {
+        const defaultYear = Math.max(MIN_PLANNING_YEAR, new Date().getFullYear());
         const activeTab = ref('my');
-        const selectedYear = ref(2026);
+        const selectedYear = ref(defaultYear);
+        const allowedYears = ref([defaultYear, defaultYear + 1]);
+        const serverMinAllowedDate = ref('');
         const yearPickedByUser = ref(false);
         const maxUserId = ref(detectMaxUserId());
         const adminToken = ref(localStorage.getItem('vacation_admin_token') || '');
@@ -85,12 +111,43 @@ createApp({
         const companySchedule = ref([]);
         const adminData = ref(null);
 
+        const minAllowedDate = computed(() => {
+            const localFloor = getLocalTodayIso() > `${MIN_PLANNING_YEAR}-01-01`
+                ? getLocalTodayIso()
+                : `${MIN_PLANNING_YEAR}-01-01`;
+            if (serverMinAllowedDate.value && serverMinAllowedDate.value > localFloor) {
+                return serverMinAllowedDate.value;
+            }
+            return localFloor;
+        });
+
+        const minDateForYear = (yr) => {
+            const jan1 = `${yr}-01-01`;
+            return minAllowedDate.value > jan1 ? minAllowedDate.value : jan1;
+        };
+
+        const minDateForSelectedYear = computed(() => minDateForYear(selectedYear.value));
+
+        const getDefaultStartForYear = (yr) => {
+            const july1 = `${yr}-07-01`;
+            const minForYr = minDateForYear(yr);
+            return july1 >= minForYr ? july1 : minForYr;
+        };
+
         // Date form & editing state
-        const formStart = ref(`${selectedYear.value}-07-01`);
-        const formEnd = ref(`${selectedYear.value}-07-14`);
+        const initialStart = getDefaultStartForYear(selectedYear.value);
+        const formStart = ref(initialStart);
+        const formEnd = ref(addDaysIso(initialStart, 13));
         const lastPresetDays = ref(14);
         const editingDraftIndex = ref(null);
         const alternatives = ref([]);
+
+        const minEndDateForForm = computed(() => {
+            if (formStart.value && formStart.value >= minDateForSelectedYear.value) {
+                return formStart.value;
+            }
+            return minDateForSelectedYear.value;
+        });
 
         // All vacations tab filters: 'my_shift' | 'my_dept' | 'all'
         const scheduleScope = ref('my_shift');
@@ -143,10 +200,22 @@ createApp({
                 if (!res.ok) return;
                 const data = await res.json();
 
+                if (Array.isArray(data.allowed_years) && data.allowed_years.length > 0) {
+                    allowedYears.value = data.allowed_years;
+                }
+                if (data.min_allowed_date) {
+                    serverMinAllowedDate.value = data.min_allowed_date;
+                }
+
                 if (data.year && !yearPickedByUser.value && data.year !== selectedYear.value) {
                     selectedYear.value = data.year;
-                    formStart.value = `${data.year}-07-01`;
-                    formEnd.value = `${data.year}-07-14`;
+                    const defStart = getDefaultStartForYear(data.year);
+                    formStart.value = defStart;
+                    formEnd.value = addDaysIso(defStart, 13);
+                } else if (editingDraftIndex.value === null && formStart.value < minDateForSelectedYear.value) {
+                    const defStart = getDefaultStartForYear(selectedYear.value);
+                    formStart.value = defStart;
+                    formEnd.value = addDaysIso(defStart, 13);
                 }
 
                 if (data.resolved_max_user_id) {
@@ -188,10 +257,12 @@ createApp({
         };
 
         const changeYear = async (yr) => {
+            if (yr < MIN_PLANNING_YEAR) return;
             yearPickedByUser.value = true;
             selectedYear.value = yr;
-            formStart.value = `${yr}-07-01`;
-            formEnd.value = `${yr}-07-14`;
+            const defStart = getDefaultStartForYear(yr);
+            formStart.value = defStart;
+            formEnd.value = addDaysIso(defStart, 13);
             editingDraftIndex.value = null;
             alternatives.value = [];
             await loadContext();
@@ -199,8 +270,8 @@ createApp({
 
         const computedSelectedDays = computed(() => {
             if (!formStart.value || !formEnd.value) return 0;
-            const d1 = new Date(formStart.value);
-            const d2 = new Date(formEnd.value);
+            const d1 = parseLocalIso(formStart.value);
+            const d2 = parseLocalIso(formEnd.value);
             const diff = Math.round((d2 - d1) / (1000 * 60 * 60 * 24)) + 1;
             return diff > 0 ? diff : 0;
         });
@@ -236,12 +307,10 @@ createApp({
         const applyDurationPreset = (days) => {
             if (!days || days <= 0) return;
             lastPresetDays.value = days;
-            if (!formStart.value) {
-                formStart.value = `${selectedYear.value}-07-01`;
+            if (!formStart.value || formStart.value < minDateForSelectedYear.value) {
+                formStart.value = getDefaultStartForYear(selectedYear.value);
             }
-            const d = new Date(formStart.value);
-            d.setDate(d.getDate() + days - 1);
-            formEnd.value = d.toISOString().split('T')[0];
+            formEnd.value = addDaysIso(formStart.value, days - 1);
         };
 
         const onStartDateChange = () => {
@@ -294,6 +363,19 @@ createApp({
 
         const savePeriodToDraft = async () => {
             if (!maxUserId.value || !formStart.value || !formEnd.value) return;
+            if (formStart.value < minAllowedDate.value) {
+                const startYear = Number(formStart.value.slice(0, 4));
+                if (startYear < MIN_PLANNING_YEAR) {
+                    showBanner(`Подача отпуска на ${startYear} год закрыта. Выберите даты начиная с ${MIN_PLANNING_YEAR} года.`, 'error');
+                } else {
+                    showBanner(`Нельзя выбирать даты отпуска раньше сегодняшней даты (${formatDateRu(minAllowedDate.value)}).`, 'error');
+                }
+                return;
+            }
+            if (formEnd.value < formStart.value) {
+                showBanner('Дата окончания не может быть раньше даты начала.', 'error');
+                return;
+            }
             submitting.value = true;
             alternatives.value = [];
             statusBanner.value.text = '';
@@ -447,6 +529,10 @@ createApp({
                     body: JSON.stringify({ max_user_id: maxUserId.value }),
                 });
                 const data = await res.json();
+                if (!res.ok) {
+                    showBanner(data.detail || 'Не удалось отправить заявку', 'error');
+                    return;
+                }
                 const p = data.payload || {};
                 if (p.action === 'SUBMISSION_CONFIRMED' || p.action === 'COMMITTED') {
                     showBanner('✅ Заявка успешно отправлена руководителю и добавлена в график!', 'info');
@@ -603,6 +689,9 @@ createApp({
         return {
             activeTab,
             selectedYear,
+            allowedYears,
+            minDateForSelectedYear,
+            minEndDateForForm,
             maxUserId,
             loading,
             submitting,

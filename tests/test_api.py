@@ -362,7 +362,7 @@ def test_webhook_access_control():
     client.put(f"/api/employees/{target_emp['id']}/bot-access?status=APPROVED")
     r_approved_msg = client.post("/api/chat/webhook", json={
         "user_id": test_user_id,
-        "text": "Хочу в отпуск с 10 по 23 августа 2026",
+        "text": "Хочу в отпуск с 10 по 23 августа 2027",
     })
     assert r_approved_msg.status_code == 200
     assert len(r_approved_msg.json()["text"]) > 0

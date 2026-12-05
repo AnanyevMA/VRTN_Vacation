@@ -358,7 +358,7 @@ def test_consent_dialog_blocks_vacation_drafting_until_granted(db_session):
     agent = IntakeAgent(db_session)
 
     # User attempts to submit vacation dates directly without consent
-    res = agent.process_message(emp.id, "Хочу отпуск с 1 по 14 июля 2026")
+    res = agent.process_message(emp.id, "Хочу отпуск с 1 по 14 июля 2027")
     assert res["payload"]["action"] == "CONSENT_REQUEST"
     assert "152-ФЗ" in res["text"]
 
@@ -392,7 +392,7 @@ def test_consent_dialog_accept_with_dates_combined(db_session):
 
     agent = IntakeAgent(db_session)
 
-    res = agent.process_message(emp.id, "Согласна, планирую отпуск с 1 по 14 июля 2026")
+    res = agent.process_message(emp.id, "Согласна, планирую отпуск с 1 по 14 июля 2027")
     db_session.refresh(emp)
     assert emp.consent_152fz is True
     # Should have processed dates
@@ -442,5 +442,5 @@ def test_consent_dialog_multiple_rejections_and_recovery(db_session):
     assert emp.consent_152fz is True
 
     # 4. Subsequent date submission proceeds normally
-    r4 = agent.process_message(emp.id, "с 1 по 14 июля 2026")
+    r4 = agent.process_message(emp.id, "с 1 по 14 июля 2027")
     assert r4["payload"]["action"] == "DRAFT_UPDATED"

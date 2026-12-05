@@ -4,6 +4,11 @@ from sqlalchemy.orm import Session
 
 from backend.models import Employee, VacationSlot, ScheduleRule, JobRole, WorkShift
 from backend.solver.nlp_date_parser import calculate_slot_days
+from backend.date_policy import (
+    get_default_planning_year,
+    get_min_allowed_vacation_date,
+    validate_vacation_date_bounds,
+)
 
 
 class VacationOptimizer:
@@ -58,7 +63,7 @@ class VacationOptimizer:
                 "suggested_alternatives": [],
             }
 
-        # 1. Check TK RF / Total Days & Factory Vacation Limits validation
+        # 1. Check Date Bounds (no 2026 or earlier, no past dates), TK RF / Total Days & Factory Vacation Limits
         total_days = sum(calculate_slot_days(s["start"], s["end"]) for s in requested_slots)
         has_primary_14 = any(calculate_slot_days(s["start"], s["end"]) >= 14 for s in requested_slots)
         expected_days = employee.total_vacation_days or 36
@@ -67,6 +72,21 @@ class VacationOptimizer:
         violations = []
         has_tk_violation = False
         has_workshop_violation = False
+        has_date_violation = False
+
+        approved_own_pairs = {
+            (s.start_date, s.end_date)
+            for s in self._active_slots
+            if s.employee_id == employee_id and s.status == "APPROVED"
+        }
+        for s in requested_slots:
+            if (s["start"], s["end"]) in approved_own_pairs:
+                continue
+            date_err = validate_vacation_date_bounds(s["start"], s["end"])
+            if date_err:
+                has_date_violation = True
+                if date_err not in violations:
+                    violations.append(date_err)
 
         if limits_cfg and limits_cfg.get("allow_flexible_total"):
             min_total = limits_cfg.get("min_total_year_days", 14)
@@ -117,7 +137,9 @@ class VacationOptimizer:
                 )
 
         if violations:
-            if has_workshop_violation and not has_tk_violation:
+            if has_date_violation and not has_tk_violation and not has_workshop_violation:
+                invalid_msg = "Выбраны недоступные даты отпуска."
+            elif has_workshop_violation and not has_tk_violation:
                 invalid_msg = "Заявка не соответствует правилам мастерской по длительности и сезонности отпуска."
             elif has_tk_violation and has_workshop_violation:
                 invalid_msg = "Заявка не соответствует требованиям ТК РФ и правилам мастерской."
@@ -347,6 +369,10 @@ class VacationOptimizer:
         end: date,
         other_employee_slots: Optional[List[Dict[str, date]]] = None,
     ) -> Optional[str]:
+        date_err = validate_vacation_date_bounds(start, end)
+        if date_err:
+            return date_err
+
         limits_cfg = self._get_vacation_limits_config()
         if not limits_cfg:
             return None
@@ -524,13 +550,14 @@ class VacationOptimizer:
     ) -> Optional[Tuple[date, date, int]]:
         step = 1 if search_direction >= 0 else -1
         target_year = target_start.year
+        min_allowed = get_min_allowed_vacation_date()
         for shift in range(1, max_days + 1):
             offset = shift * step
             cand_start = target_start + timedelta(days=offset)
             cand_end = cand_start + timedelta(days=duration - 1)
             
-            # Ensure within target year
-            if cand_start.year != target_year:
+            # Ensure within target year and not earlier than min_allowed
+            if cand_start.year != target_year or cand_start < min_allowed:
                 continue
 
             if self.is_slot_valid(employee, cand_start, cand_end):
@@ -545,7 +572,9 @@ class VacationOptimizer:
     ) -> List[Dict[str, Any]]:
         durations = [calculate_slot_days(s["start"], s["end"]) for s in requested_slots]
         total_days = sum(durations)
-        target_year = requested_slots[0]["start"].year if requested_slots else 2026
+        min_allowed = get_min_allowed_vacation_date()
+        default_year = get_default_planning_year()
+        target_year = max(requested_slots[0]["start"].year, default_year) if requested_slots else default_year
 
         alternatives = []
 
@@ -561,7 +590,9 @@ class VacationOptimizer:
                 if found:
                     alt1_slots.append({"start": found[0].isoformat(), "end": found[1].isoformat()})
                 else:
-                    alt1_slots.append({"start": (s["start"] + timedelta(days=14)).isoformat(), "end": (s["start"] + timedelta(days=14 + dur - 1)).isoformat()})
+                    fallback_st = max(s["start"] + timedelta(days=14), min_allowed)
+                    fallback_en = fallback_st + timedelta(days=dur - 1)
+                    alt1_slots.append({"start": fallback_st.isoformat(), "end": fallback_en.isoformat()})
 
         alternatives.append({
             "option": 1,
@@ -583,7 +614,9 @@ class VacationOptimizer:
                 if found:
                     alt2_slots.append({"start": found[0].isoformat(), "end": found[1].isoformat()})
                 else:
-                    alt2_slots.append({"start": (s["start"] - timedelta(days=21)).isoformat(), "end": (s["start"] - timedelta(days=21 - dur + 1)).isoformat()})
+                    fallback_st = max(s["start"] - timedelta(days=21), min_allowed)
+                    fallback_en = fallback_st + timedelta(days=dur - 1)
+                    alt2_slots.append({"start": fallback_st.isoformat(), "end": fallback_en.isoformat()})
 
         alternatives.append({
             "option": 2,
@@ -596,20 +629,27 @@ class VacationOptimizer:
         # Strategy 3: Golden Season / Department Load Balanced
         alt3_slots = []
         for idx, (s, dur) in enumerate(zip(requested_slots, durations)):
-            if dur >= 14:
-                cand_st = date(target_year, 8, 17)
+            season_starts = (
+                [date(target_year, 8, 17), date(target_year, 6, 8)]
+                if dur >= 14
+                else [date(target_year, 10, 12), date(target_year, 11, 9)]
+            )
+            chosen_pair: Optional[Tuple[date, date]] = None
+            for cand_st in season_starts:
                 cand_en = cand_st + timedelta(days=dur - 1)
-                if not self.is_slot_valid(employee, cand_st, cand_en):
-                    cand_st = date(target_year, 6, 8)
-                    cand_en = cand_st + timedelta(days=dur - 1)
-                alt3_slots.append({"start": cand_st.isoformat(), "end": cand_en.isoformat()})
-            else:
-                cand_st = date(target_year, 10, 12)
-                cand_en = cand_st + timedelta(days=dur - 1)
-                if not self.is_slot_valid(employee, cand_st, cand_en):
-                    cand_st = date(target_year, 11, 9)
-                    cand_en = cand_st + timedelta(days=dur - 1)
-                alt3_slots.append({"start": cand_st.isoformat(), "end": cand_en.isoformat()})
+                if cand_st >= min_allowed and self.is_slot_valid(employee, cand_st, cand_en):
+                    chosen_pair = (cand_st, cand_en)
+                    break
+            if not chosen_pair:
+                found = self._find_candidate_slot(
+                    employee, min_allowed - timedelta(days=1), dur, search_direction=1, max_days=120
+                )
+                if found:
+                    chosen_pair = (found[0], found[1])
+                else:
+                    cand_st = max(season_starts[0], min_allowed)
+                    chosen_pair = (cand_st, cand_st + timedelta(days=dur - 1))
+            alt3_slots.append({"start": chosen_pair[0].isoformat(), "end": chosen_pair[1].isoformat()})
 
         alternatives.append({
             "option": 3,

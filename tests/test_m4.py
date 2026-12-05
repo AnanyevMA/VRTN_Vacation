@@ -296,7 +296,7 @@ def test_152fz_consent_dialog_flow():
         assert emp.consent_152fz is True
 
         # Step 4: Now user can send vacation dates normally
-        res4 = agent.process_message(emp.id, "с 1 по 14 июля 2026")
+        res4 = agent.process_message(emp.id, "с 1 по 14 июля 2027")
         assert res4["payload"]["action"] == "DRAFT_UPDATED"
         assert res4["payload"]["accum_days"] == 14
         assert "14" in res4["text"]

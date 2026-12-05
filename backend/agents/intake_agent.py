@@ -14,6 +14,7 @@ from backend.solver.nlp_date_parser import (
 )
 from backend.agents.solver_agent import SolverAgent
 from backend.services.llm_service import llm_service
+from backend.date_policy import get_default_planning_year, validate_vacation_date_bounds
 
 
 class IntakeAgent:
@@ -31,7 +32,7 @@ class IntakeAgent:
         if not draft:
             draft = EmployeeDraft(
                 employee_id=employee.id,
-                target_year=2026,
+                target_year=get_default_planning_year(),
                 slots=[],
                 status="DRAFTING",
             )
@@ -207,11 +208,12 @@ class IntakeAgent:
                     for m in ["январ", "феврал", "март", "апрел", "ма", "июн", "июл", "август", "сентябр", "октябр", "ноябр", "декабр", "202", "с ", "по ", "недел", "дней", "дня"]
                 )
                 if not has_dates_or_other:
+                    example_yr = get_default_planning_year()
                     response_text = (
                         f"✅ Спасибо, {first_name}! Согласие на обработку персональных данных (152-ФЗ) принято.\n\n"
                         f"📊 Ваша норма отпуска: **{expected_days} дней** ({employee.role}, {employee.shift}).\n"
                         f"• Минимум один неделимый период должен быть от 14 дней.\n\n"
-                        f"💡 Напишите желаемые даты отпуска (например, *«с 1 по 14 июля 2026»*)."
+                        f"💡 Напишите желаемые даты отпуска (например, *«с 1 по 14 июля {example_yr}»*)."
                     )
                     return self._reply(employee.id, response_text, {"action": "CONSENT_GRANTED", "draft_slots": draft.slots or []})
             elif is_consent_no:
@@ -244,20 +246,21 @@ class IntakeAgent:
             draft.status = "DRAFTING"
             self.db.commit()
 
+            example_yr = get_default_planning_year()
             response_text = (
                 f"🔄 {first_name}, черновик графика отпуска очищен.\n\n"
                 f"Ваша норма: **{expected_days} дней** ({employee.region}).\n"
                 f"Вы можете отправлять периоды по частям или сразу целиком, например:\n"
-                f"• *«с 1 по 14 июля 2026»*\n"
-                f"• *«с 1 по 22 сентября 2026»*"
+                f"• *«с 1 по 14 июля {example_yr}»*\n"
+                f"• *«с 1 по 22 сентября {example_yr}»*"
             )
             return self._reply(employee.id, response_text, {"action": "DRAFT_RESET", "draft_slots": []})
 
         # Check for Confirmation Intent when awaiting confirmation (or when flexible min_total_year_days is reached)
-        if check_confirmation_intent(message_text) or message_text.strip().upper() == "CONFIRM":
+        if (check_confirmation_intent(message_text) or message_text.strip().upper() == "CONFIRM") and not parse_russian_vacation_text(message_text):
             slots_to_commit = draft.slots or [] if draft.status != "COMMITTED" else []
             if slots_to_commit:
-                target_yr = draft.target_year or 2026
+                target_yr = draft.target_year or get_default_planning_year()
                 approved_yr_slots = (
                     self.db.query(VacationSlot)
                     .filter(
@@ -281,6 +284,26 @@ class IntakeAgent:
                     or (allow_flex and min_year_days <= total_sum <= expected_days and has_14_any)
                 )
                 if can_confirm:
+                    invalid_slot_err = None
+                    for s in slots_to_commit:
+                        try:
+                            s_st = date.fromisoformat(s["start"])
+                            s_en = date.fromisoformat(s["end"])
+                            invalid_slot_err = validate_vacation_date_bounds(s_st, s_en)
+                            if invalid_slot_err:
+                                break
+                        except Exception:
+                            invalid_slot_err = "Некорректный формат дат в черновике."
+                            break
+                    if invalid_slot_err:
+                        draft.status = "DRAFTING"
+                        self.db.commit()
+                        return self._reply(
+                            employee.id,
+                            f"⚠️ {first_name}, {invalid_slot_err}\n\nПожалуйста, напишите *«Сброс»* и укажите актуальные даты отпуска (например, *«с 1 по 14 июля {get_default_planning_year()}»*).",
+                            {"action": "INVALID_TK", "violations": [invalid_slot_err], "draft_slots": slots_to_commit},
+                        )
+
                     self.solver_agent.commit_approved_slots(employee.id, slots_to_commit, status="REQUESTED")
                     draft.status = "COMMITTED"
                     self.db.commit()
@@ -312,11 +335,22 @@ class IntakeAgent:
             selected_alt = next((a for a in alternatives if a.get("option") == option_idx), None)
             if selected_alt:
                 draft_slots = []
+                invalid_alt_err = None
                 for s in selected_alt["slots"]:
                     st = date.fromisoformat(s["start"])
                     en = date.fromisoformat(s["end"])
+                    invalid_alt_err = validate_vacation_date_bounds(st, en)
+                    if invalid_alt_err:
+                        break
                     dur = calculate_slot_days(st, en)
                     draft_slots.append({"start": st.isoformat(), "end": en.isoformat(), "days": dur})
+
+                if invalid_alt_err:
+                    return self._reply(
+                        employee.id,
+                        f"⚠️ {first_name}, {invalid_alt_err}\n\nПожалуйста, укажите новые даты отпуска (например, *«с 1 по 14 июля {get_default_planning_year()}»*).",
+                        {"action": "INVALID_TK", "violations": [invalid_alt_err], "draft_slots": draft.slots or []},
+                    )
 
                 draft.slots = draft_slots
                 draft.status = "AWAITING_CONFIRMATION"
@@ -362,14 +396,15 @@ class IntakeAgent:
                     [f"• {date.fromisoformat(s['start']).strftime('%d.%m.%Y')} – {date.fromisoformat(s['end']).strftime('%d.%m.%Y')} ({s.get('days')} дн.)" for s in current_slots]
                 ) + status_hint
 
+            example_yr = get_default_planning_year()
             response_text = (
                 f"Здравствуйте, {first_name}! 👋\n\n"
                 f"Я ассистент по планированию отпусков фабрики.\n"
                 f"📊 Ваша норма: **{expected_days} дн.** ({employee.role}, {employee.shift}).\n"
                 f"• Минимум один неделимый блок — от 14 дней.\n\n"
                 f"💡 Напишите желаемые даты (можно частями), например:\n"
-                f"• *«с 1 по 14 июля 2026»*\n"
-                f"• *«с 1 по 22 сентября 2026»*{draft_summary}"
+                f"• *«с 1 по 14 июля {example_yr}»*\n"
+                f"• *«с 1 по 22 сентября {example_yr}»*{draft_summary}"
             )
             return self._reply(
                 employee.id,
@@ -382,13 +417,22 @@ class IntakeAgent:
             )
 
         # Hybrid NLP Parse Vacation Dates (Deterministic Fast + Single Gemini Flash-Lite Fallback)
-        detected_year = extract_year_from_text(message_text, draft.target_year or 2026)
+        default_yr = max(draft.target_year or get_default_planning_year(), get_default_planning_year())
+        detected_year = extract_year_from_text(message_text, default_yr)
 
         if draft.status in ("COMMITTED", "AWAITING_CONFIRMATION"):
             current_slots = []
             draft.status = "DRAFTING"
         else:
-            current_slots = list(draft.slots or [])
+            current_slots = []
+            for s in (draft.slots or []):
+                try:
+                    s_st = date.fromisoformat(s["start"])
+                    s_en = date.fromisoformat(s["end"])
+                    if not validate_vacation_date_bounds(s_st, s_en):
+                        current_slots.append(s)
+                except Exception:
+                    continue
 
         # Account for already APPROVED slots in the target year (e.g. employee took 14 days earlier and now plans remaining 22)
         approved_year_slots = (
@@ -426,11 +470,12 @@ class IntakeAgent:
         llm_comment = parse_result["comment"]
 
         if not parsed_slots:
+            example_yr = get_default_planning_year()
             if parse_result.get("llm_unavailable"):
                 response_text = (
                     f"{first_name}, ИИ-помощник для подбора дат по свободному описанию сейчас временно перегружен. ⏳\n\n"
                     f"Попробуйте повторить этот же запрос через минуту или укажите даты точнее, например:\n"
-                    f"• *«с 1 по 14 июля 2026»*\n"
+                    f"• *«с 1 по 14 июля {example_yr}»*\n"
                     f"• *«в июле на 14 дней»*\n"
                     f"• *«с 10 июня на 14 дней»*\n\n"
                     f"Или напишите *«Сброс»*, чтобы очистить черновик."
@@ -448,7 +493,7 @@ class IntakeAgent:
             response_text = (
                 f"{first_name}, не удалось распознать даты отпуска. 🤔\n\n"
                 f"Пришлите период в удобном формате, например:\n"
-                f"• *«с 1 по 14 июля 2026»*\n"
+                f"• *«с 1 по 14 июля {example_yr}»*\n"
                 f"• *«в июле на 14 дней»*\n"
                 f"• *«в бархатный сезон»*\n\n"
                 f"Или напишите *«Сброс»*, чтобы очистить черновик."
@@ -461,6 +506,15 @@ class IntakeAgent:
             dur = calculate_slot_days(p_slot["start"], p_slot["end"])
             if not any(u["start"] == p_slot["start"] and u["end"] == p_slot["end"] for u in unique_parsed):
                 unique_parsed.append({"start": p_slot["start"], "end": p_slot["end"], "days": dur})
+
+        for u in unique_parsed:
+            date_err = validate_vacation_date_bounds(u["start"], u["end"])
+            if date_err:
+                return self._reply(
+                    employee.id,
+                    f"⚠️ {first_name}, {date_err}\n\nПример: *«с 1 по 14 июля {get_default_planning_year()}»*.",
+                    {"action": "INVALID_TK", "violations": [date_err], "draft_slots": current_slots},
+                )
 
         new_batch_days = sum(u["days"] for u in unique_parsed)
 

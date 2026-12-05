@@ -60,17 +60,17 @@ def test_db():
     r3 = ScheduleRule(
         rule_key="blackout_periods",
         rule_type="HARD",
-        parameters={"periods": [{"name": "Годовой релиз", "start": "2026-12-20", "end": "2026-12-31"}]},
+        parameters={"periods": [{"name": "Годовой релиз", "start": "2027-12-20", "end": "2027-12-31"}]},
         is_active=True,
     )
     db.add_all([r1, r2, r3])
     db.commit()
 
-    # Existing approved slot for emp1: 01.07.2026 - 14.07.2026
+    # Existing approved slot for emp1: 01.07.2027 - 14.07.2027
     slot1 = VacationSlot(
         employee_id=emp1.id,
-        start_date=date(2026, 7, 1),
-        end_date=date(2026, 7, 14),
+        start_date=date(2027, 7, 1),
+        end_date=date(2027, 7, 14),
         days_count=14,
         is_primary_block=True,
         status="APPROVED",
@@ -87,7 +87,7 @@ def test_tk_rf_validation_failure(test_db):
     emp2 = test_db.query(Employee).filter(Employee.phone == "+79002223344").first()
 
     # Request total days = 20 (expected 36) without 14-day block
-    slots = [{"start": date(2026, 8, 1), "end": date(2026, 8, 10)}]  # 10 days only
+    slots = [{"start": date(2027, 8, 1), "end": date(2027, 8, 10)}]  # 10 days only
     res = optimizer.validate_and_check_slots(emp2.id, slots)
     assert res["status"] == "INVALID_TK"
     assert len(res["violations"]) >= 1
@@ -97,10 +97,10 @@ def test_role_quota_conflict_and_alternatives(test_db):
     optimizer = VacationOptimizer(test_db)
     emp2 = test_db.query(Employee).filter(Employee.phone == "+79002223344").first()
 
-    # Request dates that overlap with emp1 (01.07.2026 - 14.07.2026) + 22 days in autumn = 36 days total
+    # Request dates that overlap with emp1 (01.07.2027 - 14.07.2027) + 22 days in autumn = 36 days total
     slots = [
-        {"start": date(2026, 7, 1), "end": date(2026, 7, 14)},   # 14 days - CONFLICT with emp1!
-        {"start": date(2026, 10, 1), "end": date(2026, 10, 22)}, # 22 days
+        {"start": date(2027, 7, 1), "end": date(2027, 7, 14)},   # 14 days - CONFLICT with emp1!
+        {"start": date(2027, 10, 1), "end": date(2027, 10, 22)}, # 22 days
     ]
     res = optimizer.validate_and_check_slots(emp2.id, slots)
     assert res["status"] == "CONFLICT"
@@ -120,8 +120,8 @@ def test_blackout_period_conflict(test_db):
 
     # Request slots hitting late December blackout
     slots = [
-        {"start": date(2026, 8, 1), "end": date(2026, 8, 14)},   # 14 days
-        {"start": date(2026, 12, 10), "end": date(2026, 12, 31)}, # 22 days - Hits blackout 20-31 Dec!
+        {"start": date(2027, 8, 1), "end": date(2027, 8, 14)},   # 14 days
+        {"start": date(2027, 12, 10), "end": date(2027, 12, 31)}, # 22 days - Hits blackout 20-31 Dec!
     ]
     res = optimizer.validate_and_check_slots(emp2.id, slots)
     assert res["status"] == "CONFLICT"
@@ -159,8 +159,8 @@ def test_shift_quota_conflict_and_alternatives(test_db):
 
     slot = VacationSlot(
         employee_id=s1.id,
-        start_date=date(2026, 6, 1),
-        end_date=date(2026, 6, 14),
+        start_date=date(2027, 6, 1),
+        end_date=date(2027, 6, 14),
         days_count=14,
         is_primary_block=True,
         status="APPROVED",
@@ -170,8 +170,8 @@ def test_shift_quota_conflict_and_alternatives(test_db):
 
     optimizer = VacationOptimizer(test_db)
     slots = [
-        {"start": date(2026, 6, 5), "end": date(2026, 6, 18)},
-        {"start": date(2026, 9, 1), "end": date(2026, 9, 22)},
+        {"start": date(2027, 6, 5), "end": date(2027, 6, 18)},
+        {"start": date(2027, 9, 1), "end": date(2027, 9, 22)},
     ]
     res = optimizer.validate_and_check_slots(s2.id, slots)
     assert res["status"] == "CONFLICT"
@@ -233,8 +233,8 @@ def test_incompatible_employee_groups_conflict_and_alternatives(test_db):
 
     slot1 = VacationSlot(
         employee_id=w1.id,
-        start_date=date(2026, 5, 10),
-        end_date=date(2026, 5, 23),
+        start_date=date(2027, 5, 10),
+        end_date=date(2027, 5, 23),
         days_count=14,
         is_primary_block=True,
         status="APPROVED",
@@ -244,8 +244,8 @@ def test_incompatible_employee_groups_conflict_and_alternatives(test_db):
 
     optimizer = VacationOptimizer(test_db)
     slots = [
-        {"start": date(2026, 5, 15), "end": date(2026, 5, 28)},
-        {"start": date(2026, 11, 1), "end": date(2026, 11, 22)},
+        {"start": date(2027, 5, 15), "end": date(2027, 5, 28)},
+        {"start": date(2027, 11, 1), "end": date(2027, 11, 22)},
     ]
     res = optimizer.validate_and_check_slots(w2.id, slots)
     assert res["status"] == "CONFLICT"
@@ -300,8 +300,8 @@ def test_personal_incompatible_pairs_conflict_and_alternatives(test_db):
 
     slot1 = VacationSlot(
         employee_id=p1.id,
-        start_date=date(2026, 4, 1),
-        end_date=date(2026, 4, 14),
+        start_date=date(2027, 4, 1),
+        end_date=date(2027, 4, 14),
         days_count=14,
         is_primary_block=True,
         status="APPROVED",
@@ -311,8 +311,8 @@ def test_personal_incompatible_pairs_conflict_and_alternatives(test_db):
 
     optimizer = VacationOptimizer(test_db)
     slots = [
-        {"start": date(2026, 4, 5), "end": date(2026, 4, 18)},
-        {"start": date(2026, 10, 1), "end": date(2026, 10, 22)},
+        {"start": date(2027, 4, 5), "end": date(2027, 4, 18)},
+        {"start": date(2027, 10, 1), "end": date(2027, 10, 22)},
     ]
     res = optimizer.validate_and_check_slots(p2.id, slots)
     assert res["status"] == "CONFLICT"
@@ -395,11 +395,11 @@ def test_miniapp_full_role_workflow(test_db):
     )
     test_db.add(pair_rule)
 
-    # emp_a already has an approved vacation 2026-06-01 .. 2026-06-14
+    # emp_a already has an approved vacation 2027-06-01 .. 2027-06-14
     slot_a = VacationSlot(
         employee_id=emp_a.id,
-        start_date=date(2026, 6, 1),
-        end_date=date(2026, 6, 14),
+        start_date=date(2027, 6, 1),
+        end_date=date(2027, 6, 14),
         days_count=14,
         is_primary_block=True,
         status="APPROVED",
@@ -408,7 +408,7 @@ def test_miniapp_full_role_workflow(test_db):
     test_db.commit()
 
     # 1. Context for emp_b includes my_restrictions with emp_a
-    ctx = get_miniapp_context(max_user_id="uid_emp_b", employee_id=None, year=2026, x_admin_token=None, db=test_db)
+    ctx = get_miniapp_context(max_user_id="uid_emp_b", employee_id=None, year=2027, x_admin_token=None, db=test_db)
     assert ctx["employee"]["full_name"] == "Швея Полина"
     assert ctx["employee"]["consent_152fz"] is False
     assert len(ctx["my_restrictions"]) == 1
@@ -418,9 +418,9 @@ def test_miniapp_full_role_workflow(test_db):
     res_consent = submit_miniapp_consent(MiniAppConsentIn(max_user_id="uid_emp_b", accepted=True), db=test_db)
     assert res_consent["consent_152fz"] is True
 
-    # 3. Try adding a conflicting single period (overlaps with emp_a 2026-06-05..2026-06-18) -> immediate pre-check catches it!
+    # 3. Try adding a conflicting single period (overlaps with emp_a 2027-06-05..2027-06-18) -> immediate pre-check catches it!
     res_conflict = add_miniapp_draft_slot(
-        MiniAppAddSlotIn(max_user_id="uid_emp_b", start_date=date(2026, 6, 5), end_date=date(2026, 6, 18)),
+        MiniAppAddSlotIn(max_user_id="uid_emp_b", start_date=date(2027, 6, 5), end_date=date(2027, 6, 18)),
         db=test_db,
     )
     assert res_conflict["payload"]["action"] == "OFFER_ALTERNATIVES"
@@ -441,7 +441,7 @@ def test_miniapp_full_role_workflow(test_db):
 
     # 5. Add second period (22 days in September) -> reaches 36 days (AWAITING_CONFIRMATION)
     res_add2 = add_miniapp_draft_slot(
-        MiniAppAddSlotIn(max_user_id="uid_emp_b", start_date=date(2026, 9, 1), end_date=date(2026, 9, 22)),
+        MiniAppAddSlotIn(max_user_id="uid_emp_b", start_date=date(2027, 9, 1), end_date=date(2027, 9, 22)),
         db=test_db,
     )
     assert res_add2["payload"]["action"] == "AWAITING_CONFIRMATION"
@@ -455,7 +455,7 @@ def test_miniapp_full_role_workflow(test_db):
 
     # Re-add second period (22 days in October) -> reaches 36 days without wiping first period
     res_add3 = add_miniapp_draft_slot(
-        MiniAppAddSlotIn(max_user_id="uid_emp_b", start_date=date(2026, 10, 1), end_date=date(2026, 10, 22)),
+        MiniAppAddSlotIn(max_user_id="uid_emp_b", start_date=date(2027, 10, 1), end_date=date(2027, 10, 22)),
         db=test_db,
     )
     assert res_add3["payload"]["action"] == "AWAITING_CONFIRMATION"
@@ -467,7 +467,7 @@ def test_miniapp_full_role_workflow(test_db):
 
     # 8. Manager batch approve & slot action in Mini App
     res_batch = admin_batch_approve(
-        MiniAppAdminBatchIn(max_user_id="uid_admin_boss", year=2026),
+        MiniAppAdminBatchIn(max_user_id="uid_admin_boss", year=2027),
         x_admin_token=None,
         db=test_db,
     )
@@ -516,11 +516,11 @@ def test_miniapp_edit_draft_and_recall_submitted_slots(test_db):
 
     # Add 14 + 22 = 36 days to draft for emp_edit
     add_miniapp_draft_slot(
-        MiniAppAddSlotIn(max_user_id="uid_emp_edit", start_date=date(2026, 7, 1), end_date=date(2026, 7, 14)),
+        MiniAppAddSlotIn(max_user_id="uid_emp_edit", start_date=date(2027, 7, 1), end_date=date(2027, 7, 14)),
         db=test_db,
     )
     res_36 = add_miniapp_draft_slot(
-        MiniAppAddSlotIn(max_user_id="uid_emp_edit", start_date=date(2026, 9, 1), end_date=date(2026, 9, 22)),
+        MiniAppAddSlotIn(max_user_id="uid_emp_edit", start_date=date(2027, 9, 1), end_date=date(2027, 9, 22)),
         db=test_db,
     )
     assert res_36["payload"]["action"] == "AWAITING_CONFIRMATION"
@@ -530,14 +530,14 @@ def test_miniapp_edit_draft_and_recall_submitted_slots(test_db):
         MiniAppUpdateDraftSlotIn(
             max_user_id="uid_emp_edit",
             index=1,
-            start_date=date(2026, 9, 5),
-            end_date=date(2026, 9, 26),
+            start_date=date(2027, 9, 5),
+            end_date=date(2027, 9, 26),
         ),
         db=test_db,
     )
     assert res_upd["payload"]["action"] == "AWAITING_CONFIRMATION"
-    assert res_upd["payload"]["draft_slots"][1]["start"] == "2026-09-05"
-    assert res_upd["payload"]["draft_slots"][1]["end"] == "2026-09-26"
+    assert res_upd["payload"]["draft_slots"][1]["start"] == "2027-09-05"
+    assert res_upd["payload"]["draft_slots"][1]["end"] == "2027-09-26"
 
     # Submit draft -> creates 2 REQUESTED slots
     res_sub = submit_miniapp_draft(MiniAppSubmitDraftIn(max_user_id="uid_emp_edit"), db=test_db)
@@ -545,7 +545,7 @@ def test_miniapp_edit_draft_and_recall_submitted_slots(test_db):
 
     # Recall unapproved slots back to draft for editing
     res_recall = recall_submitted_slots_to_draft(
-        MiniAppRecallSlotsIn(max_user_id="uid_emp_edit", year=2026),
+        MiniAppRecallSlotsIn(max_user_id="uid_emp_edit", year=2027),
         db=test_db,
     )
     assert res_recall["status"] == "ok"
@@ -557,19 +557,19 @@ def test_miniapp_edit_draft_and_recall_submitted_slots(test_db):
         MiniAppUpdateDraftSlotIn(
             max_user_id="uid_emp_edit",
             index=1,
-            start_date=date(2026, 10, 1),
-            end_date=date(2026, 10, 22),
+            start_date=date(2027, 10, 1),
+            end_date=date(2027, 10, 22),
         ),
         db=test_db,
     )
     res_sub2 = submit_miniapp_draft(MiniAppSubmitDraftIn(max_user_id="uid_emp_edit"), db=test_db)
     assert res_sub2["payload"]["action"] == "SUBMISSION_CONFIRMED"
 
-    # Persona 3 test: emp_partial already has 14 APPROVED days in May 2026
+    # Persona 3 test: emp_partial already has 14 APPROVED days in May 2027
     approved_slot = VacationSlot(
         employee_id=emp_partial.id,
-        start_date=date(2026, 5, 1),
-        end_date=date(2026, 5, 14),
+        start_date=date(2027, 5, 1),
+        end_date=date(2027, 5, 14),
         days_count=14,
         is_primary_block=True,
         status="APPROVED",
@@ -577,9 +577,9 @@ def test_miniapp_edit_draft_and_recall_submitted_slots(test_db):
     test_db.add(approved_slot)
     test_db.commit()
 
-    # Adding remaining 22 days in October 2026 reaches 14 + 22 = 36 days -> AWAITING_CONFIRMATION!
+    # Adding remaining 22 days in October 2027 reaches 14 + 22 = 36 days -> AWAITING_CONFIRMATION!
     res_p3 = add_miniapp_draft_slot(
-        MiniAppAddSlotIn(max_user_id="uid_emp_partial", start_date=date(2026, 10, 5), end_date=date(2026, 10, 26)),
+        MiniAppAddSlotIn(max_user_id="uid_emp_partial", start_date=date(2027, 10, 5), end_date=date(2027, 10, 26)),
         db=test_db,
     )
     assert res_p3["payload"]["action"] == "AWAITING_CONFIRMATION"
@@ -660,9 +660,9 @@ def test_factory_21_day_summer_and_gap_rules(test_db):
         gap_group_rule.parameters = {"groups": [group_entry]}
     test_db.commit()
 
-    # 1. Poleshchuk takes 14 days in July: 01.07.2026 - 14.07.2026 and submits immediately (flexible total >= 14 days!)
+    # 1. Poleshchuk takes 14 days in July: 01.07.2027 - 14.07.2027 and submits immediately (flexible total >= 14 days!)
     add_miniapp_draft_slot(
-        MiniAppAddSlotIn(max_user_id="uid_poleshchuk", start_date=date(2026, 7, 1), end_date=date(2026, 7, 14)),
+        MiniAppAddSlotIn(max_user_id="uid_poleshchuk", start_date=date(2027, 7, 1), end_date=date(2027, 7, 14)),
         db=test_db,
     )
     res_sub_p1 = submit_miniapp_draft(MiniAppSubmitDraftIn(max_user_id="uid_poleshchuk"), db=test_db)
@@ -671,23 +671,23 @@ def test_factory_21_day_summer_and_gap_rules(test_db):
     # 2. Artamonova tries to take 22 days in a single vacation -> rejected (> 21 days in one vacation)
     with pytest.raises(HTTPException) as exc_22:
         add_miniapp_draft_slot(
-            MiniAppAddSlotIn(max_user_id="uid_artamonova", start_date=date(2026, 10, 1), end_date=date(2026, 10, 22)),
+            MiniAppAddSlotIn(max_user_id="uid_artamonova", start_date=date(2027, 10, 1), end_date=date(2027, 10, 22)),
             db=test_db,
         )
     assert exc_22.value.status_code == 400
     assert "21" in exc_22.value.detail
 
-    # 3. Artamonova tries to start vacation on 18.07.2026 (only 3 days after Poleshchuk's 14.07 end, needs 7 days gap!)
+    # 3. Artamonova tries to start vacation on 18.07.2027 (only 3 days after Poleshchuk's 14.07 end, needs 7 days gap!)
     res_gap = add_miniapp_draft_slot(
-        MiniAppAddSlotIn(max_user_id="uid_artamonova", start_date=date(2026, 7, 18), end_date=date(2026, 7, 31)),
+        MiniAppAddSlotIn(max_user_id="uid_artamonova", start_date=date(2027, 7, 18), end_date=date(2027, 7, 31)),
         db=test_db,
     )
     assert res_gap["payload"]["action"] == "OFFER_ALTERNATIVES"
     assert "перерыв минимум 7 дн." in res_gap["text"]
 
-    # 4. Artamonova starts on 22.07.2026 (7 full days gap: 15,16,17,18,19,20,21 July) for 14 days -> succeeds!
+    # 4. Artamonova starts on 22.07.2027 (7 full days gap: 15,16,17,18,19,20,21 July) for 14 days -> succeeds!
     res_ok = add_miniapp_draft_slot(
-        MiniAppAddSlotIn(max_user_id="uid_artamonova", start_date=date(2026, 7, 22), end_date=date(2026, 8, 4)),
+        MiniAppAddSlotIn(max_user_id="uid_artamonova", start_date=date(2027, 7, 22), end_date=date(2027, 8, 4)),
         db=test_db,
     )
     assert res_ok["payload"]["action"] == "DRAFT_UPDATED"
@@ -695,7 +695,7 @@ def test_factory_21_day_summer_and_gap_rules(test_db):
     # 5. Artamonova tries to add another 10 days in September (14 + 10 = 24 summer days > 21 max summer days!) -> rejected
     with pytest.raises(HTTPException) as exc_summer:
         add_miniapp_draft_slot(
-            MiniAppAddSlotIn(max_user_id="uid_artamonova", start_date=date(2026, 9, 1), end_date=date(2026, 9, 10)),
+            MiniAppAddSlotIn(max_user_id="uid_artamonova", start_date=date(2027, 9, 1), end_date=date(2027, 9, 10)),
             db=test_db,
         )
     assert exc_summer.value.status_code == 400

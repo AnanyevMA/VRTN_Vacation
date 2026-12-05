@@ -171,7 +171,7 @@ def test_intake_agent_seasonal_request_survives_gemini_503_and_respects_workshop
         with patch.object(llm_service._client, "post", return_value=resp_503):
             res = intake_agent.process_message(
                 emp2.id,
-                "хочу 14 дней в мороз, 14 дней в жару и оставшиеся дни в период копки картошки",
+                "хочу в 2028 году 14 дней в мороз, 14 дней в жару и оставшиеся дни в период копки картошки",
             )
             assert res["payload"]["action"] == "AWAITING_CONFIRMATION"
             assert "Проверьте ваш итоговый график" in res["text"]
@@ -211,7 +211,7 @@ def test_intake_agent_workshop_rule_violation_wording(agent_test_db):
     # 14 days in Jan + 14 days in Jul + 8 days in Sep = 36 days total, 22 days in Jun-Sep (>21 workshop rule!)
     res = intake_agent.process_message(
         emp2.id,
-        "с 12 по 25 января 2026, с 1 по 14 июля 2026 и с 1 по 8 сентября 2026",
+        "с 12 по 25 января 2027, с 1 по 14 июля 2027 и с 1 по 8 сентября 2027",
     )
     assert res["payload"]["action"] == "INVALID_TK"
     assert "не соблюдены правила мастерской" in res["text"]

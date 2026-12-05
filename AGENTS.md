@@ -49,6 +49,7 @@
    * Группы непересечения сотрудников (`incompatible_employee_groups`): взаимозаменяемые сотрудницы (от 2 и более человек) не могут уходить в отпуск одновременно, с поддержкой обязательного перерыва между отпусками `min_gap_days` (например, `7` дней для группы «Полещук, Артамонова, Белянкина»).
    * Персональные запреты пересечения 1-на-1 (`personal_incompatible_pairs`): индивидуальные пары напарниц/сменщиц («Кто с кем не может пересекаться»), которым запрещено пересекаться по датам отпуска (например, «Белянкина — Гердт: отправки ВБ, отправки заказов»).
    * Блэкаут-периоды (`blackout_periods`): пик пошива школьной формы (15–31 августа), сезонные коллекции, годовая инвентаризация.
+   * **Ограничение горизонта планирования и защита от прошлых дат (`backend/date_policy.py`):** подача и выбор отпусков на **2026 год (и ранее)** полностью закрыты (`MIN_PLANNING_YEAR = 2027`), а выбор дат начала отпуска **раньше текущей даты (`date.today()`)** запрещён во всех каналах (бот MAX, Mini App API/UI, CSP-солвер и подбор альтернатив); исторические слоты за 2026 год остаются доступны только для чтения в дашборде руководителя (диаграмма Ганта).
 5. **Безопасность API, 152-ФЗ, бота MAX и Mini App:**
    * **Административная защита (`require_admin` в `backend/auth.py`):** все эндпоинты дашборда, включая чтение (сотрудники, цеха, роли, смены, слоты, правила, админы, выгрузки, веб-симулятор чата), кроме `/api/miniapp/*`, `/api/chat/webhook*` и `/api/auth/verify_phone`, проверяют заголовок `X-Admin-Token` или `?token=` против `ADMIN_API_KEY` (`secrets.compare_digest`). На фронтенде используется обертка `adminFetch()`.
    * **Мини-приложение MAX (`/vacation/miniapp` и `/api/miniapp/*`):**
@@ -79,26 +80,27 @@
   * `main.py` (102 стр.) — FastAPI `app`, middleware заголовков безопасности (`frame-ancestors *` для `/miniapp`, `SAMEORIGIN` для остальных), `CORS_ORIGINS`, скрытие `/docs` в `production`, подключение 11 роутеров и статики `frontend/`.
   * `auth.py` (33 стр.) — Зависимость `require_admin` (`X-Admin-Token` / `?token=` против `ADMIN_API_KEY`).
   * `database.py` (73 стр.) — SQLite `vacations.db` (режим `WAL`, `synchronous=NORMAL`), `get_db()`, автомиграции `migrate_db()`.
-  * `models.py` (144 стр.) — 9 ORM-моделей: `Department`, `JobRole`, `WorkShift`, `Employee` (вкл. `consent_152fz`), `BotAdmin`, `EmployeeDraft`, `ScheduleRule`, `VacationSlot`, `ChatMessage`.
+  * `date_policy.py` (55 стр.) — Единая политика допустимых дат и лет планирования (`MIN_PLANNING_YEAR = 2027`, `get_default_planning_year`, `get_min_allowed_vacation_date`, `get_allowed_planning_years`, `validate_vacation_date_bounds`).
+  * `models.py` (145 стр.) — 9 ORM-моделей: `Department`, `JobRole`, `WorkShift`, `Employee` (вкл. `consent_152fz`), `BotAdmin`, `EmployeeDraft`, `ScheduleRule`, `VacationSlot`, `ChatMessage`.
   * `schemas.py` (362 стр.) — Pydantic v2 схемы с граничными валидаторами (`Field`, `field_validator`), включая `IncompatibleGroup` и `IncompatiblePair`.
   * `seed_data.py` (315 стр.) — `ensure_minimal_rules_if_empty()` (для продакшена), `ensure_default_rules()` и `seed_database()` (для локального демо).
   * `google_sheets_importer.py` (315 стр.) — Импорт из Google Sheets (`GOOGLE_SPREADSHEET_ID`) и обезличенный `FALLBACK_WORKERS`.
-  * `solver/optimizer.py` (677 стр.) — `VacationOptimizer`: in-memory предзагрузка, разделённая проверка ТК РФ и правил мастерской (`vacation_limits`), блэкаутов, квот ролей/смен, групп и персональных пар непересечения (`_check_personal_pairs_violation`), Топ-3 альтернативы, пакетное согласование.
-  * `solver/nlp_date_parser.py` (508 стр.) — Детерминированный парсер русских дат, фраз «месяц + длительность», интентов и локальный сезонный фоллбэк `parse_seasonal_fallback_text`.
-  * `agents/intake_agent.py` (662 стр.) — `IntakeAgent`: диалог 152-ФЗ, верификация телефона, накопительный черновик `EmployeeDraft` с учетом уже утвержденных (`APPROVED`) слотов года, защита от самопересечений, передача `vacation_limits` в LLM, честная обработка `LLM_UNAVAILABLE` и разделение формулировок ТК РФ / правил мастерской.
+  * `solver/optimizer.py` (717 стр.) — `VacationOptimizer`: in-memory предзагрузка, проверка границ дат (`validate_vacation_date_bounds`), разделённая проверка ТК РФ и правил мастерской (`vacation_limits`), блэкаутов, квот ролей/смен, групп и персональных пар непересечения (`_check_personal_pairs_violation`), Топ-3 альтернативы (только актуальные даты `>= min_allowed`), пакетное согласование.
+  * `solver/nlp_date_parser.py` (509 стр.) — Детерминированный парсер русских дат, фраз «месяц + длительность», интентов и локальный сезонный фоллбэк `parse_seasonal_fallback_text`.
+  * `agents/intake_agent.py` (716 стр.) — `IntakeAgent`: диалог 152-ФЗ, верификация телефона, накопительный черновик `EmployeeDraft` (с очисткой устаревших слотов 2026/прошлых дат и проверкой `validate_vacation_date_bounds`) с учетом уже утвержденных (`APPROVED`) слотов года, защита от самопересечений, передача `vacation_limits` в LLM, честная обработка `LLM_UNAVAILABLE` и разделение формулировок ТК РФ / правил мастерской.
   * `agents/solver_agent.py` (72 стр.) — `SolverAgent`: обертка над `VacationOptimizer` и запись слотов `commit_approved_slots`.
   * `agents/manager_agent.py` (171 стр.) — `ManagerAgent`: управление правилами, штатом и сводной статистикой `get_dashboard_summary`.
-  * `services/llm_service.py` (453 стр.) — `GeminiFlashService` (`gemini-flash-lite-latest` + multi-model failover на `404`/`429`/`503`/`5xx`/таймаут + детерминированная коррекция сентябрьского лимита ИИ-слотов + локальный сезонный фоллбэк), `sanitize_prompt_pii`, передача ключа в `x-goog-api-key`.
+  * `services/llm_service.py` (459 стр.) — `GeminiFlashService` (`gemini-flash-lite-latest` + multi-model failover на `404`/`429`/`503`/`5xx`/таймаут + детерминированная коррекция сентябрьского лимита ИИ-слотов + локальный сезонный фоллбэк), `sanitize_prompt_pii`, передача ключа в `x-goog-api-key`.
   * `services/max_bot_client.py` (270 стр.) — `MaxBotClient`: отправка сообщений, inline-кнопок (`callback` и `link`) и запроса контакта в MAX.
   * `api/` — Роутеры FastAPI:
-    * `auth_routes.py` (19 стр.), `employee_routes.py` (152 стр.), `department_routes.py` (95 стр.), `role_routes.py` (152 стр.), `shift_routes.py` (66 стр.), `vacation_routes.py` (122 стр.), `rule_routes.py` (273 стр.), `admin_routes.py` (72 стр.), `chat_routes.py` (792 стр.), `miniapp_routes.py` (816 стр.), `export_routes.py` (150 стр.).
+    * `auth_routes.py` (19 стр.), `employee_routes.py` (152 стр.), `department_routes.py` (95 стр.), `role_routes.py` (152 стр.), `shift_routes.py` (66 стр.), `vacation_routes.py` (122 стр.), `rule_routes.py` (273 стр.), `admin_routes.py` (72 стр.), `chat_routes.py` (795 стр.), `miniapp_routes.py` (947 стр.), `export_routes.py` (153 стр.).
 * `frontend/` (SPA без сборщика: локальные библиотеки в `frontend/vendor/` — Vue 3 + Tailwind CSS + Lucide Icons)
-  * `index.html` (429 стр.) и `app.js` (604 стр.) — Основной веб-дашборд руководителя.
-  * `miniapp.html` (581 стр.) и `miniapp.js` (652 стр.) — Ролевое мини-приложение MAX (`Мой отпуск`, `Кто когда в отпуске`, `Руководитель`) с редактированием черновика и возвратом заявок на правку.
+  * `index.html` (429 стр.) и `app.js` (603 стр.) — Основной веб-дашборд руководителя.
+  * `miniapp.html` (603 стр.) и `miniapp.js` (747 стр.) — Ролевое мини-приложение MAX (`Мой отпуск`, `Кто когда в отпуске`, `Руководитель`) с динамическим выбором лет (`>= 2027`), ограничением `min` на полях дат, редактированием черновика и возвратом заявок на правку.
   * `vendor/` — Локальные копии `vue.global.prod.js`, `tailwind.js`, `lucide.min.js` (защита от блокировок внешних CDN в РФ).
   * `components/` — Модули вкладок дашборда: `gantt-view.js` (259 стр.), `roster-view.js` (142 стр.), `dept-roles-view.js` (448 стр.), `rules-view.js` (479 стр.), `chat-view.js` (244 стр.).
 * `deploy/` — `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `nginx_max.conf`, `deploy_vps.sh`.
-* `tests/` — **150+ тестов** pytest в 13 файлах.
+* `tests/` — **170+ тестов** pytest в 14 файлах.
 
 ---
 

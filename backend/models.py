@@ -4,6 +4,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 from backend.database import Base
+from backend.date_policy import get_default_planning_year
 
 
 def utc_now():
@@ -94,7 +95,7 @@ class EmployeeDraft(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     employee_id = Column(Integer, ForeignKey("employees.id"), unique=True, nullable=False)
-    target_year = Column(Integer, default=2026)
+    target_year = Column(Integer, default=get_default_planning_year)
     slots = Column(JSON, default=list)  # [{"start": "2027-07-01", "end": "2027-07-14", "days": 14}]
     status = Column(String(50), default="DRAFTING")  # 'DRAFTING', 'AWAITING_CONFIRMATION', 'COMMITTED'
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)

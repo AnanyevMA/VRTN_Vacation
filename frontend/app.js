@@ -10,7 +10,7 @@ const app = createApp({
     },
     setup() {
         const activeTab = ref('gantt');
-        const selectedYear = ref(2026);
+        const selectedYear = ref(Math.max(2027, new Date().getFullYear()));
         const employees = ref([]);
         const departments = ref([]);
         const roles = ref([]);

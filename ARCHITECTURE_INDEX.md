@@ -8,7 +8,7 @@
 
 Чтобы экономить токены, используйте `read_file` с указанными диапазонами `StartLine` и `EndLine`:
 
-### [backend/api/chat_routes.py](file:///d:/PyCharm_Projects/Отпуск/backend/api/chat_routes.py) (792 строки)
+### [backend/api/chat_routes.py](file:///d:/PyCharm_Projects/Отпуск/backend/api/chat_routes.py) (795 строк)
 * `L20–L79` — In-Memory Sliding Window Rate Limiter (`check_rate_limit`, `clear_rate_limits`, `extract_client_ip`) и генератор персональных ссылок `build_personal_miniapp_url`.
 * `L81–L127` — `mask_phone` (маскирование ПДн в логах), `normalize_phone_number`, `extract_phone_and_name_from_vcard`.
 * `L129–L230` — `extract_contact_from_webhook`, `extract_phone_from_webhook`: извлечение `(phone, contact_user_id)` из нативных контактов и вложений MAX / TamTam.
@@ -18,7 +18,7 @@
 * `L525–L654` — `max_messenger_webhook` (часть 2): **Anti-Spoofing проверка контакта** (`contact_user_id == payload.user_id`), привязка `Employee` / `BotAdmin` только при верифицированном контакте и выдача персональной кнопки `🌐 Открыть мой график отпусков`.
 * `L655–L792` — `max_messenger_webhook` (часть 3): команда `/admin`, запрос контакта у неавторизованных пользователей, проверка `bot_access`, вызов `agent.process_message` в `run_in_threadpool`, формирование кнопок (152-ФЗ, альтернативы, подтверждение, прямая ссылка на Mini App).
 
-### [backend/agents/intake_agent.py](file:///d:/PyCharm_Projects/Отпуск/backend/agents/intake_agent.py) (662 строки)
+### [backend/agents/intake_agent.py](file:///d:/PyCharm_Projects/Отпуск/backend/agents/intake_agent.py) (716 строк)
 * `L29–L42` — `_get_or_create_draft`: управление накопительным черновиком `EmployeeDraft`.
 * `L43–L155` — `verify_employee_by_phone` и `_extract_first_name`: авторизация по номеру телефона, проверка `bot_access` (`APPROVED`, `PENDING`, `BLOCKED`), привязка `max_user_id`.
 * `L156–L240` — `process_message` (часть 1): запись сообщения пользователя и **диалог согласия 152-ФЗ** (`consent_152fz`, кнопки `✅ Согласна` / `❌ Отказаться`).
@@ -26,7 +26,7 @@
 * `L383–L525` — `process_message` (часть 3): учет уже утвержденных (`APPROVED`) слотов сотрудника за целевой год, загрузка `vacation_limits`, гибридный парсинг дат (`llm_service.extract_dates_detailed`), обработка `LLM_UNAVAILABLE`, дедупликация, проверка самопересечений слотов, накопление и проверка перебора лимита.
 * `L526–L662` — `process_message` (часть 4): вызов CSP-солвера при наборе нормы дней, формирование превью (`VALID`), раздельных ошибок ТК РФ / правил мастерской (`INVALID_TK`) или Топ-3 альтернатив (`CONFLICT`), метод `_reply`.
 
-### [backend/solver/optimizer.py](file:///d:/PyCharm_Projects/Отпуск/backend/solver/optimizer.py) (677 строк)
+### [backend/solver/optimizer.py](file:///d:/PyCharm_Projects/Отпуск/backend/solver/optimizer.py) (717 строк)
 * `L10–L32` — `VacationOptimizer.__init__` и `_load_rules()`: предзагрузка правил, квот ролей, квот смен, активных сотрудников и слотов в память (защита от N+1 запросов).
 * `L33–L190` — `validate_and_check_slots`: разделённая проверка ТК РФ ($\ge 14$ дн., норма дней) и правил мастерской (`vacation_limits`: `has_tk_violation` / `has_workshop_violation`), блэкаутов, квот ролей, квот смен, групп непересечения и персональных пар (`personal_incompatible_pairs`).
 * `L191–L450` — Методы проверок: `_get_vacation_limits_config`, `_count_summer_days_for_slots`, `_check_blackout_intersection`, `_get_role_quota`, `_check_role_quota_violation`, `_get_shift_quota`, `_check_shift_quota_violation`, `_get_incompatible_groups`, `_check_incompatible_groups_violation`, `_get_personal_pairs`, `_check_personal_pairs_violation`.
@@ -34,7 +34,7 @@
 * `L536–L620` — `_generate_top3_alternatives`: 3 детерминированные стратегии подбора свободных дат.
 * `L621–L677` — `batch_optimize_all_pending`: пакетное согласование заявок с приоритетом по стажу (`seniority_years`).
 
-### [frontend/app.js](file:///d:/PyCharm_Projects/Отпуск/frontend/app.js) (604 строки)
+### [frontend/app.js](file:///d:/PyCharm_Projects/Отпуск/frontend/app.js) (603 строки)
 * `L11–L62` — Реактивные состояния данных, фильтров, чата, правил (`incompatibleGroups`, `incompatiblePairs`) и модальных окон.
 * `L63–L152` — Авторизация администратора (`adminToken`, `saveAdminToken`, `clearAdminToken`, `openAdminModal`, `adminFetch`) и скачивание отчетов `downloadExport(format)`.
 * `L154–L228` — `computed`-свойства и `fetchAllData()` (параллельная загрузка 10 эндпоинтов).
@@ -48,13 +48,13 @@
 * `L197–L276` — Схемы `DateSlot`, `VacationSlot`, `ScheduleRule` (валидатор `window_search_days: 1..90`).
 * `L278–L362` — Схемы инструментов агентов (`VerifyPhone`, `OptimizeVacation`, `UpdateRulesAndRoster`) и чата (`ChatMessageIn` с `max_length=500`, `ChatMessageOut`, `MaxWebhookPayload`).
 
-### [backend/api/miniapp_routes.py](file:///d:/PyCharm_Projects/Отпуск/backend/api/miniapp_routes.py) (816 строк)
+### [backend/api/miniapp_routes.py](file:///d:/PyCharm_Projects/Отпуск/backend/api/miniapp_routes.py) (947 строк)
 * `L20–L74` — Pydantic-модели для Mini App (`MiniAppConsentIn`, `MiniAppAddSlotIn`, `MiniAppSelectAlternativeIn`, `MiniAppUpdateDraftSlotIn`, `MiniAppRecallSlotsIn`, `MiniAppRemoveDraftSlotIn`, `MiniAppSubmitDraftIn`, `MiniAppAdminSlotActionIn`, `MiniAppAdminBatchIn`, `MiniAppAdminAccessIn`).
 * `L77–L352` — `_check_is_admin` и `GET /api/miniapp/context`: получение контекста сотрудника, черновика, персональных ограничений с напарницами (`my_restrictions`), блэкаутов, общего графика предприятия (`company_schedule` без телефонов) и секции руководителя (`admin`).
 * `L355–L734` — Действия сотрудника: `POST /api/miniapp/consent`, `POST /api/miniapp/draft/add` (мгновенная предпроверка слота через `VacationOptimizer` + Топ-3 свободных окна), `POST /api/miniapp/draft/select-alternative`, `POST /api/miniapp/draft/update` (редактирование периода в черновике на месте), `POST /api/miniapp/slots/recall` (возврат еще не утвержденных заявок обратно в черновик для правки), `POST /api/miniapp/draft/remove`, `POST /api/miniapp/draft/submit`.
 * `L737–L816` — Действия администратора: `POST /api/miniapp/admin/slot-action` (`APPROVE`/`REJECT` + уведомление в MAX), `POST /api/miniapp/admin/batch-approve`, `POST /api/miniapp/admin/bot-access`.
 
-### [frontend/miniapp.js](file:///d:/PyCharm_Projects/Отпуск/frontend/miniapp.js) (652 строки)
+### [frontend/miniapp.js](file:///d:/PyCharm_Projects/Отпуск/frontend/miniapp.js) (747 строк)
 * `L5–L64` — `detectMaxUserId()`: определение `max_user_id` из URL, `window.WebApp.initDataUnsafe.user`, `window.Telegram.WebApp` или `localStorage`.
 * `L66–L230` — Состояния Vue 3, `loadContext()`, переключение года (`changeYear`), автовыбор активного года отпусков и расчет доступного остатка (`availableDaysForCurrentEdit`).
 * `L232–L455` — Логика вкладки «Мой отпуск» (`applyDurationPreset`, `startEditDraftSlot`, `cancelEditDraftSlot`, `savePeriodToDraft`, `selectAlternative`, `removeDraftSlot`, `recallSubmittedSlots`, `submitDraft`).
@@ -121,8 +121,8 @@
 ### Таблица `employee_drafts` (Накопительные черновики отпусков — `L91–L102`)
 * `id`: Integer, PK
 * `employee_id`: Integer, FK -> `employees.id`, Unique, Not Null
-* `target_year`: Integer, default `2026`
-* `slots`: JSON list (`[{"start": "2026-07-01", "end": "2026-07-14", "days": 14}]`)
+* `target_year`: Integer, default `get_default_planning_year()` (`>= 2027`, из `backend/date_policy.py`)
+* `slots`: JSON list (`[{"start": "2027-07-01", "end": "2027-07-14", "days": 14}]`)
 * `status`: String(50), default `"DRAFTING"` (`DRAFTING`, `AWAITING_CONFIRMATION`, `COMMITTED`)
 * `updated_at`: DateTime
 

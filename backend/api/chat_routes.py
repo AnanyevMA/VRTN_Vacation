@@ -15,6 +15,7 @@ from backend.models import Employee, ChatMessage, BotAdmin, EmployeeDraft
 from backend.schemas import ChatMessageIn, ChatMessageOut, MaxWebhookPayload
 from backend.agents.intake_agent import IntakeAgent
 from backend.services.max_bot_client import max_bot_client
+from backend.date_policy import get_default_planning_year
 
 logger = logging.getLogger(__name__)
 
@@ -274,14 +275,15 @@ def get_chat_history(employee_id: int, db: Session = Depends(get_db)):
             expected_days = employee.total_vacation_days or 36
             draft = db.query(EmployeeDraft).filter(EmployeeDraft.employee_id == employee.id).first()
             current_slots = (draft.slots or []) if (draft and draft.status != "COMMITTED") else []
+            example_yr = get_default_planning_year()
             welcome_text = (
                 f"Здравствуйте, {first_name}! 👋\n\n"
                 f"Я ассистент по планированию отпусков фабрики.\n"
                 f"📊 Ваша норма: **{expected_days} дн.** ({employee.role}, {employee.shift}).\n"
                 f"• Минимум один неделимый блок — от 14 дней.\n\n"
                 f"💡 Напишите желаемые даты (можно частями), например:\n"
-                f"• *«с 1 по 14 июля 2026»*\n"
-                f"• *«с 1 по 22 сентября 2026»*"
+                f"• *«с 1 по 14 июля {example_yr}»*\n"
+                f"• *«с 1 по 22 сентября {example_yr}»*"
             )
             agent = IntakeAgent(db)
             agent._reply(employee.id, welcome_text, {"action": "GREETING", "draft_slots": current_slots})
@@ -621,12 +623,13 @@ async def max_messenger_webhook(request: Request, db: Session = Depends(get_db))
                     f"from user_id={payload.user_id} rejected from binding admin account."
                 )
             personal_url = build_personal_miniapp_url(payload.user_id)
+            example_yr = get_default_planning_year()
             reply_text = (
                 f"👑 Здравствуйте, {admin.full_name}!\n"
                 f"Вы авторизованы как администратор бота ({admin.role_title}).\n\n"
                 f"Команды:\n"
                 f"• Напишите «/admin» для просмотра списка сотрудников.\n"
-                f"• Или напишите даты отпуска для планирования графика (например: «с 1 по 14 июля 2026»).\n"
+                f"• Или напишите даты отпуска для планирования графика (например: «с 1 по 14 июля {example_yr}»).\n"
                 f"• Или откройте приложение по кнопке ниже."
             )
             admin_buttons = [{"type": "link", "text": "🌐 Открыть график и заявки", "url": personal_url}]

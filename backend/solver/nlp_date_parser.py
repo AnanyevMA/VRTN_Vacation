@@ -2,6 +2,7 @@ import calendar
 import re
 from datetime import date, timedelta
 from typing import List, Dict, Optional, Tuple, Any
+from backend.date_policy import get_default_planning_year
 
 MONTHS_MAP = {
     "январ": 1, "янв": 1,
@@ -27,12 +28,12 @@ def _get_month_number(month_str: str) -> Optional[int]:
     return None
 
 
-def extract_year_from_text(text: str, default_year: int = 2026) -> int:
+def extract_year_from_text(text: str, default_year: Optional[int] = None) -> int:
     """Extracts explicit 4-digit year like 2026, 2027, 2028 if mentioned."""
     m = re.search(r"\b(202[5-9]|203[0-5])\b", text)
     if m:
         return int(m.group(1))
-    return default_year
+    return default_year if default_year is not None else get_default_planning_year()
 
 
 MONTH_WORD_REGEX = (
@@ -59,7 +60,7 @@ def _duration_from_match(num_str: str, unit_str: str) -> int:
     return val
 
 
-def parse_russian_vacation_text(text: str, default_year: int = 2026) -> List[Dict[str, date]]:
+def parse_russian_vacation_text(text: str, default_year: Optional[int] = None) -> List[Dict[str, date]]:
     """
     Parses natural language Russian text containing one or more vacation intervals.
     Automatically detects explicit years (e.g. 2027).
@@ -327,7 +328,7 @@ def _detect_clause_season(clause: str) -> Optional[Tuple[str, Tuple[int, int], s
 
 def parse_seasonal_fallback_text(
     text: str,
-    default_year: int = 2026,
+    default_year: Optional[int] = None,
     remaining_days: int = 36,
     limits_config: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], str]:

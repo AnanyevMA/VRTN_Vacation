@@ -13,6 +13,13 @@ from backend.agents.manager_agent import ManagerAgent
 from backend.solver.optimizer import VacationOptimizer
 from backend.solver.nlp_date_parser import calculate_slot_days
 from backend.services.max_bot_client import max_bot_client
+from backend.date_policy import (
+    MIN_PLANNING_YEAR,
+    get_allowed_planning_years,
+    get_default_planning_year,
+    get_min_allowed_vacation_date,
+    validate_vacation_date_bounds,
+)
 
 router = APIRouter(prefix="/api/miniapp", tags=["MAX Mini App"])
 
@@ -44,7 +51,7 @@ class MiniAppUpdateDraftSlotIn(BaseModel):
 
 class MiniAppRecallSlotsIn(BaseModel):
     max_user_id: str = Field(..., min_length=1, max_length=128)
-    year: int = Field(2026, ge=2025, le=2035)
+    year: int = Field(default_factory=get_default_planning_year, ge=MIN_PLANNING_YEAR, le=2035)
     slot_id: Optional[int] = None
 
 
@@ -66,7 +73,7 @@ class MiniAppAdminSlotActionIn(BaseModel):
 
 class MiniAppAdminBatchIn(BaseModel):
     max_user_id: Optional[str] = Field(None, max_length=128)
-    year: int = Field(2026, ge=2025, le=2035)
+    year: int = Field(default_factory=get_default_planning_year, ge=2025, le=2035)
 
 
 class MiniAppAdminAccessIn(BaseModel):
@@ -122,26 +129,40 @@ def get_miniapp_context(
 
     admin = _check_is_admin(db, uid, x_admin_token)
 
+    default_year = get_default_planning_year()
+    allowed_years = get_allowed_planning_years()
+    min_allowed_date = get_min_allowed_vacation_date()
+
     if year is None:
-        # Auto-select year where employee or company has planned slots or active draft (default 2026)
-        year = 2026
+        # Auto-select year where employee or company has planned slots or active draft (never < MIN_PLANNING_YEAR)
+        year = default_year
         if employee:
             emp_slot = (
                 db.query(VacationSlot)
-                .filter(VacationSlot.employee_id == employee.id)
+                .filter(
+                    VacationSlot.employee_id == employee.id,
+                    VacationSlot.start_date >= date(MIN_PLANNING_YEAR, 1, 1),
+                )
                 .order_by(VacationSlot.start_date.desc())
                 .first()
             )
-            if emp_slot and emp_slot.start_date.year in (2026, 2027):
+            if emp_slot and emp_slot.start_date.year in allowed_years:
                 year = emp_slot.start_date.year
             else:
                 emp_draft = db.query(EmployeeDraft).filter(EmployeeDraft.employee_id == employee.id).first()
-                if emp_draft and emp_draft.status != "COMMITTED" and emp_draft.target_year in (2026, 2027):
+                if emp_draft and emp_draft.status != "COMMITTED" and emp_draft.target_year in allowed_years:
                     year = emp_draft.target_year
         else:
-            any_slot = db.query(VacationSlot).order_by(VacationSlot.start_date.desc()).first()
-            if any_slot and any_slot.start_date.year in (2026, 2027):
+            any_slot = (
+                db.query(VacationSlot)
+                .filter(VacationSlot.start_date >= date(MIN_PLANNING_YEAR, 1, 1))
+                .order_by(VacationSlot.start_date.desc())
+                .first()
+            )
+            if any_slot and any_slot.start_date.year in allowed_years:
                 year = any_slot.start_date.year
+    elif year < MIN_PLANNING_YEAR:
+        year = default_year
 
     depts = {d.id: d.name for d in db.query(Department).all()}
     shifts_list = [
@@ -373,6 +394,9 @@ def get_miniapp_context(
         "resolved_max_user_id": uid,
         "is_admin": bool(admin),
         "year": year,
+        "min_planning_year": MIN_PLANNING_YEAR,
+        "min_allowed_date": min_allowed_date.isoformat(),
+        "allowed_years": allowed_years,
         "employee": emp_data,
         "my_slots": my_slots,
         "draft_slots": draft_slots,
@@ -407,6 +431,9 @@ def add_miniapp_draft_slot(data: MiniAppAddSlotIn, db: Session = Depends(get_db)
         raise HTTPException(status_code=403, detail="Необходимо дать согласие на обработку ПДн (152-ФЗ)")
     if data.end_date < data.start_date:
         raise HTTPException(status_code=400, detail="Дата окончания не может быть раньше даты начала")
+    date_err = validate_vacation_date_bounds(data.start_date, data.end_date)
+    if date_err:
+        raise HTTPException(status_code=400, detail=date_err)
 
     # Immediate single-slot CSP pre-check so employee sees conflicts right away
     optimizer = VacationOptimizer(db)
@@ -505,6 +532,16 @@ def select_miniapp_alternative(data: MiniAppSelectAlternativeIn, db: Session = D
     if not data.slots:
         raise HTTPException(status_code=400, detail="Пустой список периодов")
 
+    for s in data.slots:
+        try:
+            s_st = date.fromisoformat(s["start"])
+            s_en = date.fromisoformat(s["end"])
+        except Exception:
+            raise HTTPException(status_code=400, detail="Некорректный формат дат")
+        date_err = validate_vacation_date_bounds(s_st, s_en)
+        if date_err:
+            raise HTTPException(status_code=400, detail=date_err)
+
     # If editing a specific index in draft via alternative button
     if data.edit_index is not None and len(data.slots) == 1:
         st = date.fromisoformat(data.slots[0]["start"])
@@ -530,7 +567,7 @@ def select_miniapp_alternative(data: MiniAppSelectAlternativeIn, db: Session = D
     # Full schedule alternative replacement
     draft = db.query(EmployeeDraft).filter(EmployeeDraft.employee_id == emp.id).first()
     if not draft:
-        draft = EmployeeDraft(employee_id=emp.id, target_year=2026, slots=[], status="DRAFTING")
+        draft = EmployeeDraft(employee_id=emp.id, target_year=get_default_planning_year(), slots=[], status="DRAFTING")
         db.add(draft)
         db.flush()
 
@@ -582,6 +619,9 @@ def update_miniapp_draft_slot(data: MiniAppUpdateDraftSlotIn, db: Session = Depe
         raise HTTPException(status_code=403, detail="Необходимо дать согласие на обработку ПДн (152-ФЗ)")
     if data.end_date < data.start_date:
         raise HTTPException(status_code=400, detail="Дата окончания не может быть раньше даты начала")
+    date_err = validate_vacation_date_bounds(data.start_date, data.end_date)
+    if date_err:
+        raise HTTPException(status_code=400, detail=date_err)
 
     draft = db.query(EmployeeDraft).filter(EmployeeDraft.employee_id == emp.id).first()
     if not draft or not isinstance(draft.slots, list) or not (0 <= data.index < len(draft.slots)):
@@ -803,6 +843,20 @@ def submit_miniapp_draft(data: MiniAppSubmitDraftIn, db: Session = Depends(get_d
     emp = db.query(Employee).filter(Employee.max_user_id == uid).first()
     if not emp:
         raise HTTPException(status_code=404, detail="Профиль сотрудника не найден")
+
+    draft = db.query(EmployeeDraft).filter(EmployeeDraft.employee_id == emp.id).first()
+    if draft and draft.status != "COMMITTED" and isinstance(draft.slots, list):
+        for ds in draft.slots:
+            try:
+                s_st = date.fromisoformat(ds["start"])
+                s_en = date.fromisoformat(ds["end"])
+                date_err = validate_vacation_date_bounds(s_st, s_en)
+                if date_err:
+                    raise HTTPException(status_code=400, detail=date_err)
+            except HTTPException:
+                raise
+            except Exception:
+                raise HTTPException(status_code=400, detail="Некорректные даты в черновике")
 
     agent = IntakeAgent(db)
     res = agent.process_message(emp.id, "подтверждаю", uid)

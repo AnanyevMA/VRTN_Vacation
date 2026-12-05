@@ -15,6 +15,7 @@ from backend.solver.nlp_date_parser import (
     calculate_slot_days,
     _count_summer_window_days,
 )
+from backend.date_policy import get_default_planning_year, get_min_allowed_vacation_date
 
 logger = logging.getLogger("llm_service")
 
@@ -90,14 +91,15 @@ class GeminiFlashService:
     def is_available(self) -> bool:
         return bool(self.api_key and self.api_key.strip())
 
-    def extract_dates(self, text: str, default_year: int = 2026) -> List[Dict[str, Any]]:
-        slots, _ = self.extract_dates_with_context(text, default_year=default_year, remaining_days=36)
+    def extract_dates(self, text: str, default_year: Optional[int] = None) -> List[Dict[str, Any]]:
+        resolved_year = default_year if default_year is not None else get_default_planning_year()
+        slots, _ = self.extract_dates_with_context(text, default_year=resolved_year, remaining_days=36)
         return slots
 
     def extract_dates_with_context(
         self,
         text: str,
-        default_year: int = 2026,
+        default_year: Optional[int] = None,
         remaining_days: int = 36,
         limits_config: Optional[Dict[str, Any]] = None,
         region: str = "Республика Хакасия",
@@ -120,7 +122,7 @@ class GeminiFlashService:
     def extract_dates_detailed(
         self,
         text: str,
-        default_year: int = 2026,
+        default_year: Optional[int] = None,
         remaining_days: int = 36,
         limits_config: Optional[Dict[str, Any]] = None,
         region: str = "Республика Хакасия",
@@ -130,6 +132,8 @@ class GeminiFlashService:
         so IntakeAgent can distinguish AI service overload (503/timeout) from parse errors.
         """
         self.last_error = None
+        if default_year is None:
+            default_year = get_default_planning_year()
         if not text or not text.strip():
             return {"slots": [], "comment": "", "source": "none", "llm_unavailable": False, "error": None}
 
@@ -295,9 +299,11 @@ class GeminiFlashService:
                 f"перенеси часть дней на конец сентября - начало октября)."
             )
 
+        min_date_str = get_min_allowed_vacation_date().strftime("%d.%m.%Y")
         return (
             f"Извлеки интервалы отпуска на {default_year} год из пожелания сотрудницы (регион: {region}, "
             f"доступно {remaining_days} дн., минимум один блок >=14 дн.).{limits_hint} "
+            f"Все даты должны быть строго не раньше {min_date_str} (не в прошлом и не за 2026 год). "
             f"Если указан сезон/погода/курорт/период, подбери даты в {default_year} г. (с учётом климата региона) "
             f"на указанные длительности или {remaining_days} дн. "
             f"Верни только JSON: {{\"slots\":[{{\"start\":\"YYYY-MM-DD\",\"end\":\"YYYY-MM-DD\"}}],\"comment\":\"до 10 слов\"}}. "

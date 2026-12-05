@@ -67,8 +67,10 @@
             <div class="flex items-center gap-1.5 shrink-0">
                 <!-- Year Selector -->
                 <div class="flex bg-slate-800 p-0.5 rounded-lg border border-slate-700 text-xs">
-                    <button @click="changeYear(2026)" :class="selectedYear === 2026 ? 'bg-indigo-600 text-white font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md transition">2026</button>
-                    <button @click="changeYear(2027)" :class="selectedYear === 2027 ? 'bg-indigo-600 text-white font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md transition">2027</button>
+                    <button v-for="yr in allowedYears" :key="yr"
+                            @click="changeYear(yr)"
+                            :class="selectedYear === yr ? 'bg-indigo-600 text-white font-semibold' : 'text-slate-400'"
+                            class="px-2 py-1 rounded-md transition">{{ yr }}</button>
                 </div>
                 <button @click="loadContext()" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700" title="Обновить">
                     <i data-lucide="refresh-cw" class="w-3.5 h-3.5" :class="{'animate-spin': loading}"></i>
@@ -240,12 +242,12 @@
                 <div class="grid grid-cols-2 gap-2.5">
                     <div>
                         <label class="block text-[11px] text-slate-400 mb-1">С какого числа:</label>
-                        <input type="date" v-model="formStart" @change="onStartDateChange"
+                        <input type="date" v-model="formStart" :min="minDateForSelectedYear" @change="onStartDateChange"
                                class="w-full bg-slate-800 border border-slate-700 rounded-xl p-2 text-xs text-white focus:outline-none focus:border-indigo-500" />
                     </div>
                     <div>
                         <label class="block text-[11px] text-slate-400 mb-1">По какое число:</label>
-                        <input type="date" v-model="formEnd"
+                        <input type="date" v-model="formEnd" :min="minEndDateForForm"
                                class="w-full bg-slate-800 border border-slate-700 rounded-xl p-2 text-xs text-white focus:outline-none focus:border-indigo-500" />
                     </div>
                 </div>

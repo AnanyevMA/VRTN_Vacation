@@ -9,6 +9,7 @@ from backend.database import get_db
 from backend.models import Employee, VacationSlot
 from backend.agents.manager_agent import ManagerAgent
 from backend.auth import require_admin
+from backend.date_policy import get_default_planning_year
 
 
 def sanitize_formula_injection(val):
@@ -78,10 +79,11 @@ def export_csv_schedule(db: Session = Depends(get_db)):
         ]))
 
     csv_data = output.getvalue().encode("utf-8-sig")
+    export_yr = get_default_planning_year()
     return Response(
         content=csv_data,
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=vacation_schedule_2026.csv"},
+        headers={"Content-Disposition": f"attachment; filename=vacation_schedule_{export_yr}.csv"},
     )
 
 
@@ -95,9 +97,10 @@ def export_excel_t7(db: Session = Depends(get_db)):
         .all()
     )
 
+    export_yr = get_default_planning_year()
     wb = Workbook()
     ws = wb.active
-    ws.title = "График отпусков Т-7 (2026)"
+    ws.title = f"График отпусков Т-7 ({export_yr})"
 
     headers = [
         "№ п/п",
@@ -145,6 +148,6 @@ def export_excel_t7(db: Session = Depends(get_db)):
     return Response(
         content=excel_data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": "attachment; filename=form_t7_vacation_schedule_2026.xlsx"},
+        headers={"Content-Disposition": f"attachment; filename=form_t7_vacation_schedule_{export_yr}.xlsx"},
     )
 
