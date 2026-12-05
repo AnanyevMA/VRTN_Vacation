@@ -114,10 +114,13 @@ class ManagerAgent:
                 full_name=payload.get("full_name", ""),
                 role=payload.get("role", "Специалист"),
                 department_id=dept_id,
+                shift=payload.get("shift") or "Смена 1 (дневная)",
                 region=payload.get("region", "Республика Хакасия"),
                 total_vacation_days=payload.get("total_vacation_days", 36),
                 seniority_years=payload.get("seniority_years", 1),
                 social_priority=payload.get("social_priority", "NONE"),
+                bot_access=payload.get("bot_access", "APPROVED"),
+                consent_152fz=bool(payload.get("consent_152fz", False)),
                 is_active=payload.get("is_active", True),
             )
             self.db.add(emp)
@@ -130,7 +133,7 @@ class ManagerAgent:
             if not emp:
                 return {"success": False, "affected_rows": 0, "message": "Сотрудник не найден"}
 
-            for key in ["full_name", "phone", "role", "department_id", "region", "total_vacation_days", "seniority_years", "social_priority", "is_active", "max_user_id"]:
+            for key in ["full_name", "phone", "role", "department_id", "shift", "region", "total_vacation_days", "seniority_years", "social_priority", "bot_access", "consent_152fz", "is_active", "max_user_id"]:
                 if key in payload and payload[key] is not None:
                     setattr(emp, key, payload[key])
 

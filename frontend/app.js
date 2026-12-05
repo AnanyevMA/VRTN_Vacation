@@ -363,18 +363,17 @@ const app = createApp({
         };
 
         const saveEmployee = async () => {
-            if (isEditingEmployee.value) {
-                await adminFetch(`api/employees/${empForm.value.id}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(empForm.value)
-                });
-            } else {
-                await adminFetch('api/employees', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(empForm.value)
-                });
+            const url = isEditingEmployee.value ? `api/employees/${empForm.value.id}` : 'api/employees';
+            const method = isEditingEmployee.value ? 'PUT' : 'POST';
+            const res = await adminFetch(url, {
+                method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(empForm.value)
+            });
+            if (!res.ok) {
+                if (res.status === 401) return;
+                const err = await res.json().catch(() => ({}));
+                return alert(err.detail || 'Ошибка сохранения сотрудника');
             }
             showEmployeeModal.value = false;
             fetchAllData();

@@ -86,10 +86,137 @@ def test_api_roles_crud_and_unified_rules_sync():
 
 
 def test_api_shifts_crud():
-    # List
+    # Clean up any leftover artifacts from an interrupted prior run
+    for e in client.get("/api/employees").json():
+        if e["phone"] in ("+79998887761", "+79990001122"):
+            client.delete(f"/api/employees/{e['id']}")
+    for s in client.get("/api/shifts").json():
+        if s["name"] in ("Ночная тестовая", "Ночная обновлённая"):
+            client.delete(f"/api/shifts/{s['id']}")
+
+    # 1. List
     r_list = client.get("/api/shifts")
     assert r_list.status_code == 200
-    assert len(r_list.json()) >= 3
+    existing_shifts = r_list.json()
+    assert len(existing_shifts) >= 3
+    existing_name = existing_shifts[0]["name"]
+
+    emp_id = None
+    shift_id = None
+    try:
+        # 2. Create shift (including default_quota=0 edge case)
+        r_create = client.post("/api/shifts", json={
+            "name": "Ночная тестовая",
+            "code": "NIGHT_T",
+            "description": "Тестовый ночной поток",
+            "default_quota": 0,
+            "is_active": True,
+        })
+        assert r_create.status_code == 200
+        created_shift = r_create.json()
+        shift_id = created_shift["id"]
+        assert created_shift["default_quota"] == 0
+
+        # Check ScheduleRule max_concurrent_shifts synced
+        r_rules = client.get("/api/rules").json()
+        shift_rule = next(r for r in r_rules if r["rule_key"] == "max_concurrent_shifts")
+        assert shift_rule["parameters"]["quotas"].get("Ночная тестовая") == 0
+
+        # 3. Assign an active employee to this shift
+        depts = client.get("/api/departments").json()
+        r_emp = client.post("/api/employees", json={
+            "phone": "+79998887761",
+            "full_name": "Тестова Смена Проверкина",
+            "role": "Швея (портной)",
+            "department_id": depts[0]["id"],
+            "shift": "Ночная тестовая",
+        })
+        assert r_emp.status_code == 200
+        emp_id = r_emp.json()["id"]
+
+        # 4. Duplicate name on rename must fail with 400
+        r_dup = client.put(f"/api/shifts/{shift_id}", json={"name": existing_name})
+        assert r_dup.status_code == 400
+
+        # 5. Rename shift and update quota -> cascades to Employee.shift & ScheduleRule
+        r_up = client.put(f"/api/shifts/{shift_id}", json={
+            "name": "Ночная обновлённая",
+            "default_quota": 3,
+        })
+        assert r_up.status_code == 200
+        assert r_up.json()["name"] == "Ночная обновлённая"
+        assert r_up.json()["default_quota"] == 3
+
+        emps = client.get("/api/employees").json()
+        updated_emp = next(e for e in emps if e["id"] == emp_id)
+        assert updated_emp["shift"] == "Ночная обновлённая"
+
+        r_rules_after_up = client.get("/api/rules").json()
+        shift_rule_after_up = next(r for r in r_rules_after_up if r["rule_key"] == "max_concurrent_shifts")
+        assert "Ночная тестовая" not in shift_rule_after_up["parameters"]["quotas"]
+        assert shift_rule_after_up["parameters"]["quotas"].get("Ночная обновлённая") == 3
+
+        # 6. Delete blocked while active employee is assigned to the shift
+        r_del_blocked = client.delete(f"/api/shifts/{shift_id}")
+        assert r_del_blocked.status_code == 400
+
+        # 7. Delete employee, then delete shift -> succeeds and cleans ScheduleRule
+        assert client.delete(f"/api/employees/{emp_id}").status_code == 200
+        emp_id = None
+        r_del = client.delete(f"/api/shifts/{shift_id}")
+        assert r_del.status_code == 200
+        shift_id = None
+
+        shifts_after = client.get("/api/shifts").json()
+        assert not any(s["name"] in ("Ночная тестовая", "Ночная обновлённая") for s in shifts_after)
+        r_rules_final = client.get("/api/rules").json()
+        shift_rule_final = next(r for r in r_rules_final if r["rule_key"] == "max_concurrent_shifts")
+        assert "Ночная обновлённая" not in shift_rule_final["parameters"]["quotas"]
+    finally:
+        if emp_id is not None:
+            client.delete(f"/api/employees/{emp_id}")
+        if shift_id is not None:
+            client.delete(f"/api/shifts/{shift_id}")
+
+
+def test_api_employee_create_and_update_shift():
+    for e in client.get("/api/employees").json():
+        if e["phone"] == "+79998887762":
+            client.delete(f"/api/employees/{e['id']}")
+
+    depts = client.get("/api/departments").json()
+    shifts = client.get("/api/shifts").json()
+    assert len(depts) >= 1 and len(shifts) >= 2
+
+    initial_shift = shifts[1]["name"]
+    target_shift = shifts[0]["name"]
+
+    emp_id = None
+    try:
+        r_create = client.post("/api/employees", json={
+            "phone": "+79998887762",
+            "full_name": "Сменова Проверка Ивановна",
+            "role": "Швея (портной)",
+            "department_id": depts[0]["id"],
+            "shift": initial_shift,
+        })
+        assert r_create.status_code == 200
+        emp_data = r_create.json()
+        emp_id = emp_data["id"]
+        assert emp_data["shift"] == initial_shift
+
+        emps_before = client.get("/api/employees").json()
+        assert next(e for e in emps_before if e["id"] == emp_id)["shift"] == initial_shift
+
+        r_update = client.put(f"/api/employees/{emp_id}", json={"shift": target_shift})
+        assert r_update.status_code == 200
+
+        emps_after = client.get("/api/employees").json()
+        assert next(e for e in emps_after if e["id"] == emp_id)["shift"] == target_shift
+    finally:
+        if emp_id is not None:
+            r_del = client.delete(f"/api/employees/{emp_id}")
+            assert r_del.status_code == 200
 
 
 def test_api_vacations_with_year():
